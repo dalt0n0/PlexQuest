@@ -41,7 +41,7 @@ fun BrowseApp() {
     BoxWithConstraints(Modifier.fillMaxSize().background(moodBrush(mood))) {
         CompositionLocalProvider(LocalWindow provides WindowSize(maxWidth, maxHeight)) {
             when (val s = session) {
-                is Session.Ready -> CompositionLocalProvider(LocalApi provides s.api) { Shell(s) }
+                is Session.Ready -> CompositionLocalProvider(LocalApi provides s.api) { Shell(s); ItemMenu() }
                 else -> Gate(s)
             }
         }
@@ -77,10 +77,12 @@ private fun Screens(route: Route, session: Session.Ready, modifier: Modifier) {
             when (r) {
                 Route.Home -> HomeScreen()
                 Route.Search -> SearchScreen()
+                Route.Watchlist -> WatchlistScreen()
                 Route.Playlists -> PlaylistsScreen()
                 Route.Settings -> SettingsScreen(session)
                 is Route.Library -> LibraryScreen(r)
                 is Route.Detail -> DetailScreen(r)
+                is Route.Person -> PersonScreen(r)
                 is Route.Collection -> CollectionScreen(r.item)
             }
         }
@@ -93,11 +95,11 @@ private data class Place(val name: String, val icon: ImageVector, val route: Rou
 private fun places(stack: List<Route>): List<Place> {
     val libraries = (load("libraries") { libraries() } as? Loadable.Ready)?.value.orEmpty()
     // A title opened from Home still belongs to Home, so light up the place it was opened from.
-    val home = stack.getOrNull(1)?.takeIf { it is Route.Library || it is Route.Search || it is Route.Playlists || it is Route.Settings } ?: Route.Home
+    val home = stack.getOrNull(1)?.takeIf { it is Route.Library || it is Route.Search || it is Route.Watchlist || it is Route.Playlists || it is Route.Settings } ?: Route.Home
     fun place(name: String, icon: ImageVector, route: Route) = Place(name, icon, route, home.id == route.id)
     return listOf(place("Search", Icons.Rounded.Search, Route.Search), place("Home", Icons.Rounded.Home, Route.Home)) +
         libraries.map { place(it.title, if (it.type == "movie") Icons.Rounded.Movie else Icons.Rounded.Tv, Route.Library(it.key, it.title, it.type)) } +
-        listOf(place("Playlists", Icons.AutoMirrored.Rounded.PlaylistPlay, Route.Playlists), place("Settings", Icons.Rounded.Settings, Route.Settings))
+        listOf(place("Watchlist", Icons.Rounded.Bookmarks, Route.Watchlist), place("Playlists", Icons.AutoMirrored.Rounded.PlaylistPlay, Route.Playlists), place("Settings", Icons.Rounded.Settings, Route.Settings))
 }
 
 @Composable

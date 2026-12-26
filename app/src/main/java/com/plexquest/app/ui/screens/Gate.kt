@@ -83,7 +83,7 @@ fun Gate(session: Session) {
 private fun Welcome(error: String?, onBegin: () -> Unit) = Column(
     Modifier.widthIn(max = 640.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally,
 ) {
-    Text("Your Plex library, on a very big screen", style = (if (LocalWindow.current.medium) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge), textAlign = TextAlign.Center)
+    Text("Your Plex library, beside everything else", style = (if (LocalWindow.current.medium) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge), textAlign = TextAlign.Center)
     Text("Link your Plex account to begin. You'll type a short code on your phone or computer.", color = Tone.Muted, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
     if (error != null) Text(error, color = Tone.Alert, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
     PrimaryButton("Link Plex account", onBegin, Modifier.padding(top = 12.dp))

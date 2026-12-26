@@ -52,8 +52,8 @@ abstract class ScreenShots {
         ratingKey = "m$i", type = "movie", title = names[i % 10], year = 2009 + i, thumb = "/p$i", art = "/a$i", duration = 7_260_000, viewOffset = at,
         viewCount = if (seen) 1 else null, contentRating = "PG-13", audienceRating = 8.1, blurColors = blur,
         summary = "A lighthouse keeper on the last manned station on the coast starts receiving signals from a ship that sank forty years ago, and has to decide who else to tell before the winter storms close the only road out.",
-        genres = listOf(Tag("Drama")), directors = listOf(Tag("Ines Okafor")),
-        roles = listOf("Mara Lindqvist" to "Keeper", "Tom Achebe" to "Harbour master", "Yuki Brandt" to "The Voice", "Leo Santos" to "Radio operator").map { Role(it.first, it.second) },
+        genres = listOf(Tag("9", "Drama"), Tag("10", "Mystery")), studio = "Northlight", librarySectionID = "1", librarySectionTitle = "Films", guid = "plex://movie/$i", directors = listOf(Tag("4", "Ines Okafor")),
+        roles = listOf("Mara Lindqvist" to "Keeper", "Tom Achebe" to "Harbour master", "Yuki Brandt" to "The Voice", "Leo Santos" to "Radio operator").map { Role(it.first, it.first, it.second) },
         media = listOf(
             Media(id = "1", videoResolution = "4k", videoCodec = "hevc", audioCodec = "truehd", bitrate = 48_000, width = 3840, height = 1600,
                 parts = listOf(Part(id = "1", indexes = null, streams = listOf(
@@ -150,6 +150,18 @@ class BrowseScreensTest : ScreenShots() {
         api.remember("library/1/${LibraryQuery()}", Page((0..59).map { film(it % 12) }, 400)); browse("small_library", Route.Library("1", "Films", "movie"))
     }
     @Test @Config(qualifiers = "w480dp-h500dp-mdpi") fun linkingNarrow() = shot("small_linking", Tone.Velvet) { CompositionLocalProvider(LocalWindow provides WindowSize(480.dp, 500.dp)) { Gate(Session.Linking("K7QX")) } }
+    @Test fun person() {
+        api.remember("credits/actor/7", Credits(listOf(film(0), film(3), film(6)), listOf(show), listOf(episode(1), episode(3)))); browse("person", Route.Person("7", "Mara Lindqvist", null))
+    }
+    @Test fun watchlist() {
+        api.remember("watchlist", listOf(Wanted(film(1), film(1)), Wanted(film(2), film(2)), Wanted(film(5), null), Wanted(film(7), null))); browse("watchlist", Route.Watchlist)
+    }
+    @Test fun genre() {
+        api.remember("library/1/${LibraryQuery(genre = "9")}", Page((0..11).map { film(it) }, 12)); browse("genre", Route.Library("1", "Films", "movie", genre = Tag("9", "Drama")))
+    }
+    @Test fun itemMenu() {
+        graph.navigator.showMenu(film(3, at = 900_000)); home("item_menu")
+    }
     @Test fun search() = browse("search", Route.Search)
     @Test fun settings() = browse("settings", Route.Settings)
     @Test fun welcome() = shot("welcome", Tone.Velvet) { Gate(Session.SignedOut()) }
@@ -163,7 +175,7 @@ class PlayerScreensTest : ScreenShots() {
         val f = graph.player.javaClass.getDeclaredField("_state").apply { isAccessible = true }
         val item = film(0)
         @Suppress("UNCHECKED_CAST") (f.get(graph.player) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>).value = PlayerState(
-            item = item, playing = true, durationMs = item.duration!!, nextUp = episode(3), marker = Marker("intro", 0, 90_000),
+            item = item, playing = true, durationMs = item.duration!!, queue = listOf(film(2)), rest = listOf(episode(3), film(5)), marker = Marker("intro", 0, 90_000),
             plan = PlaybackPlan(Delivery.DIRECT, item.media[0], 0, item.media[0].parts[0], item.media[0].parts[0].audio[0], item.media[0].parts[0].subtitles[0]),
         )
         graph.player.javaClass.getDeclaredField("_position").apply { isAccessible = true }.let { @Suppress("UNCHECKED_CAST") (it.get(graph.player) as kotlinx.coroutines.flow.MutableStateFlow<Long>).value = 2_532_000 }
@@ -177,6 +189,8 @@ class PlayerScreensTest : ScreenShots() {
     @Test @Config(qualifiers = "w560dp-h720dp-mdpi") fun narrowTray() = controls("small_controls_tray", Tray.TRACKS)
     @Test @Config(qualifiers = "w500dp-h300dp-land-mdpi") fun tiny() = controls("small_controls_tiny", null)
     @Test @Config(qualifiers = "w500dp-h300dp-land-mdpi") fun tinyTray() = controls("small_controls_tiny_tray", Tray.MORE)
+    @Test fun queue() = controls("controls_queue", Tray.QUEUE)
+    @Test @Config(qualifiers = "w800dp-h600dp-land-mdpi") fun mediumTray() = controls("small_controls_medium", Tray.QUEUE)
     @Test fun more() = controls("controls_more", Tray.MORE)
     @Test fun subtitles() = shot("subtitles", Color(0xFFB9C7CF)) {
         SubtitleCues(listOf(Cue.Builder().setText("You heard it too, didn't you?\nThe ship on the water.").build()), 1f, Modifier.fillMaxSize())

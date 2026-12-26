@@ -41,7 +41,7 @@ data class PlaybackPlan(
             return when (delivery) {
                 Delivery.DIRECT -> "Direct play, $picture"
                 Delivery.CONVERT_AUDIO -> "Original picture, converted sound, $picture"
-                Delivery.CONVERT_ALL -> "Converted by your server, ${if (quality.kbps == null) "best quality" else quality.label}"
+                Delivery.CONVERT_ALL -> "Converted by your server, ${PlaybackPlanner.converted(quality).label}"
             }
         }
 }
@@ -70,9 +70,9 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
 
     private fun planFor(r: Request, media: Media, index: Int): PlaybackPlan {
         val part = media.parts.first()
-        val audio = part.audio.firstOrNull { it.id == r.audioId }
-            ?: part.audio.firstOrNull { it.selected } ?: part.audio.firstOrNull { it.isDefault } ?: part.audio.firstOrNull()
-        val subtitle = when (r.subtitleId) {
+        val usual = part.audio.firstOrNull { it.selected } ?: part.audio.firstOrNull { it.isDefault } ?: part.audio.firstOrNull()
+        val audio = part.audio.firstOrNull { it.id == r.audioId } ?: playableTwin(usual, part.audio) ?: usual
+        val chosen = when (r.subtitleId) {
             NO_SUBTITLE -> null
             null -> part.subtitles.firstOrNull { it.selected }
             else -> part.subtitles.firstOrNull { it.id == r.subtitleId }
@@ -85,6 +85,10 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
             soundProblem || !canOpen(media, part) -> Delivery.CONVERT_AUDIO
             else -> Delivery.DIRECT
         }
+        // Drawing subtitles into the picture is the heaviest job a server gets, so avoid it if the same words exist as text.
+        val subtitle = if (chosen != null && r.subtitleId == null && delivery != Delivery.DIRECT && !canSideload(chosen)) {
+            part.subtitles.firstOrNull { canSideload(it) && it.languageCode == chosen.languageCode && it.forced == chosen.forced } ?: chosen
+        } else chosen
         // A converted stream carries no subtitle tracks: fetch text sidecars separately, burn in the rest.
         val burn = subtitle != null && delivery != Delivery.DIRECT && !canSideload(subtitle)
         return PlaybackPlan(
@@ -94,10 +98,19 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
             quality = r.quality,
             reason = pictureProblem ?: when {
                 r.forceConvert -> "The original file wouldn't play here"
+                audio != null && usual != null && r.audioId == null && audio.id != usual.id ->
+                    "Using the ${audio.codec.uppercase()} track because the headset can't decode ${usual.codec.uppercase()}"
                 soundProblem -> "The headset can't decode ${audio!!.codec.uppercase()} sound"
                 else -> null
             },
         )
+    }
+
+    /** Discs usually carry a simpler copy of a TrueHD or DTS track, which spares the server any work. */
+    private fun playableTwin(usual: Stream?, all: List<Stream>): Stream? {
+        if (usual == null || decoders.audio(usual.codec)) return null
+        fun extra(s: Stream) = listOfNotNull(s.title, s.displayTitle, s.extendedDisplayTitle).any { t -> EXTRAS.any { it in t.lowercase() } }
+        return all.filter { decoders.audio(it.codec) && it.languageCode == usual.languageCode && extra(it) == extra(usual) }.maxByOrNull { it.channels ?: 0 }
     }
 
     private fun pictureProblem(r: Request, media: Media, part: Part): String? {
@@ -119,6 +132,7 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
 
     companion object {
         const val NO_SUBTITLE = "0"
+        private val EXTRAS = listOf("comment", "descri", "isolated")
         private val CONTAINERS = setOf("mkv", "webm", "mp4", "m4v", "mov", "mpegts", "ts", "m2ts")
         private val SIDECARS = setOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt")
 
@@ -132,9 +146,12 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
             ConnectionKind.RELAY -> Quality.P480_2
         }
 
-        fun transcodeUrl(api: PlexApi, ratingKey: String, plan: PlaybackPlan, session: String): String {
+        /** Few home servers can re-encode 4K as fast as it plays, and a window rarely shows the difference. */
+        fun converted(q: Quality) = if (q == Quality.ORIGINAL) Quality.P1080_20 else q
+
+        fun transcodeUrl(api: PlexApi, ratingKey: String, plan: PlaybackPlan, session: String, fromMs: Long = 0): String {
             val keepPicture = plan.delivery == Delivery.CONVERT_AUDIO
-            val q = plan.quality
+            val q = converted(plan.quality)
             val height = q.maxHeight.coerceAtMost(2160)
             // fMP4 rather than MPEG-TS so that HEVC and AV1 originals can be passed through untouched.
             val profile = "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4" +
@@ -145,10 +162,12 @@ class PlaybackPlanner(private val decoders: DecoderSupport) {
                 "path" to "/library/metadata/$ratingKey",
                 "mediaIndex" to plan.mediaIndex, "partIndex" to 0,
                 "protocol" to "hls", "fastSeek" to 1, "copyts" to 1,
+                // Start converting where the viewer will start watching, not at the beginning.
+                "offset" to fromMs / 1000,
                 "directPlay" to 0,
                 "directStream" to if (keepPicture) 1 else 0,
                 "directStreamAudio" to 0,
-                "maxVideoBitrate" to if (keepPicture) null else q.kbps ?: 60_000,
+                "maxVideoBitrate" to if (keepPicture) null else q.kbps,
                 "videoQuality" to if (keepPicture) null else 100,
                 "videoResolution" to if (keepPicture) null else "${height * 16 / 9}x$height",
                 "subtitles" to if (plan.burnSubtitle) "burn" else "none",

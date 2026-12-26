@@ -47,5 +47,15 @@ class Hud(private val player: StateFlow<PlayerState>, private val scope: Corouti
     fun toggle() = if (_visible.value) hide() else show()
     fun hold(on: Boolean) { held = on; if (_visible.value) show() }
 
+    private val _note = MutableStateFlow<String?>(null)
+    /** A few words confirming something that has no other visible result. */
+    val note: StateFlow<String?> = _note.asStateFlow()
+    private var noteTimer: Job? = null
+    fun say(text: String) {
+        _note.value = text
+        noteTimer?.cancel()
+        noteTimer = scope.launch { delay(3_000); _note.value = null }
+    }
+
     companion object { const val LINGER_MS = 5_000L }
 }

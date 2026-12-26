@@ -45,6 +45,12 @@ data class Settings(
     val playWhenHidden: Boolean = true,
     /** Ignores other apps asking for the speakers, which would otherwise pause the film. */
     val shareSound: Boolean = true,
+    /** Pauses when the headset is taken off, so nobody loses their place. */
+    val pauseOffHead: Boolean = true,
+    /** Crops the picture to the window instead of leaving black bars. */
+    val fillWindow: Boolean = false,
+    /** Two-letter language for subtitle searches; null follows the headset. */
+    val subtitleLanguage: String? = null,
 )
 
 /** Persists the sign-in and preferences. The app sandbox is the trust boundary; backups are disabled. */

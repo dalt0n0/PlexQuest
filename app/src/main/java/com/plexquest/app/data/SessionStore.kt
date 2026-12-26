@@ -39,6 +39,8 @@ class SessionStore(
 
     private var accountToken: String? = null
     private var userToken: String? = null
+    /** Belongs to the person watching, for the parts of Plex that follow them between servers. */
+    val viewerToken get() = userToken
     private var userName: String? = null
     private var job: Job? = null
 

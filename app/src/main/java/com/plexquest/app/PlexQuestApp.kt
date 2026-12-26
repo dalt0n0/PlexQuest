@@ -3,11 +3,15 @@ package com.plexquest.app
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.plexquest.app.data.Prefs
 import com.plexquest.app.data.SessionStore
 import com.plexquest.app.playback.PlayerController
+import com.plexquest.app.data.Watchlist
+import com.plexquest.app.playback.ExtraDecoders
+import com.plexquest.app.playback.HeadsetRemoval
 import com.plexquest.app.playback.PlaybackService
 import com.plexquest.app.plex.PlexApi
 import com.plexquest.app.plex.PlexHttp
@@ -30,12 +34,15 @@ class AppGraph(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val prefs = Prefs(context, scope)
     val http = PlexHttp(prefs.clientId)
-    val session = SessionStore(prefs, http, PlexTv(http), ServerConnector(http), scope)
+    private val tv = PlexTv(http)
+    val session = SessionStore(prefs, http, tv, ServerConnector(http), scope)
+    val watchlist = Watchlist(tv) { session.viewerToken }
     val player = PlayerController(context, http, prefs, scope)
     val navigator = Navigator()
     val hud = Hud(player.state, scope)
 
     init {
+        HeadsetRemoval { if (prefs.settings.value.pauseOffHead) player.pause() }.register(context)
         scope.launch {
             // The service marks PlexQuest as playing media, so the system leaves it running when hidden.
             player.state.map { it.active }.distinctUntilChanged().collect { active ->
@@ -46,9 +53,9 @@ class AppGraph(context: Context) {
     }
 
     /** Plays something the viewer picked, giving it the full window. */
-    fun watch(api: PlexApi, item: PlexItem, fromStart: Boolean = false, mediaId: String? = null, queue: List<PlexItem> = emptyList()) {
+    fun watch(api: PlexApi, item: PlexItem, fromStart: Boolean = false, mediaId: String? = null, rest: List<PlexItem> = emptyList()) {
         hud.dock(false)
-        player.play(api, item, fromStart, mediaId, queue)
+        player.play(api, item, fromStart, mediaId, rest)
     }
 }
 
@@ -60,6 +67,9 @@ class PlexQuestApp : Application(), ImageLoaderFactory {
         super.onCreate()
         graph = AppGraph(this)
         graph.session.start()
+        graph.scope.launch(Dispatchers.Default) {
+            Log.i("PlexQuest", "extra decoders: TrueHD ${ExtraDecoders.audio("audio/true-hd")}, DTS ${ExtraDecoders.audio("audio/vnd.dts")}")
+        }
     }
 
     override fun newImageLoader() = ImageLoader.Builder(this).okHttpClient(graph.http.client).crossfade(220).build()

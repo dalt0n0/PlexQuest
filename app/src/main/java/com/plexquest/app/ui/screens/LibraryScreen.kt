@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,19 +42,23 @@ fun LibraryScreen(route: Route.Library) {
     var genreName by rememberSaveable { mutableStateOf<String?>(null) }
     var collections by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
-    val query = LibraryQuery(sort, unwatched, genreKey)
+    val narrowed = route.genre != null || route.studio != null
+    val query = LibraryQuery(sort, unwatched, route.genre?.id ?: genreKey, route.studio)
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            ScreenTitle(route.title)
+            if (narrowed) Row(Modifier.padding(horizontal = LocalWindow.current.inset, vertical = if (LocalWindow.current.short) 10.dp else 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                BackButton()
+                Text("${route.genre?.tag ?: route.studio} in ${route.title}", style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else ScreenTitle(route.title)
             Row(Modifier.padding(horizontal = LocalWindow.current.inset).padding(bottom = 16.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Choice("All", !unwatched && !collections, { unwatched = false; collections = false })
                 Choice("Unwatched", unwatched && !collections, { unwatched = true; collections = false })
-                Choice("Collections", collections, { collections = true })
+                if (!narrowed) Choice("Collections", collections, { collections = true })
                 if (!collections) {
                     Spacer(Modifier.width(12.dp))
                     SecondaryButton(sort.label, { sheet = "sort" }, icon = Icons.AutoMirrored.Rounded.Sort)
-                    SecondaryButton(genreName ?: "All genres", { sheet = "genre" }, icon = Icons.Rounded.FilterList)
+                    if (!narrowed) SecondaryButton(genreName ?: "All genres", { sheet = "genre" }, icon = Icons.Rounded.FilterList)
                 }
             }
             if (collections) {
@@ -159,13 +164,57 @@ fun PlaylistsScreen() {
 }
 
 @Composable
+fun WatchlistScreen() {
+    val graph = LocalGraph.current
+    LaunchedEffect(Unit) { graph.navigator.setMood(null) }
+    Column(Modifier.fillMaxSize()) {
+        ScreenTitle("Watchlist")
+        load("watchlist") { findHere(graph.watchlist.refresh()) }.Show { list ->
+            if (list.isEmpty()) return@Show Notice("Your watchlist is empty", "Add films and shows from their pages here, or in any Plex app.")
+            val (here, missing) = list.partition { it.here != null }
+            LazyVerticalGrid(
+                Grid, contentPadding = GridPadding, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                if (here.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("In your libraries") }
+                    items(here.size) { i -> here[i].here!!.let { PosterCard(it, { graph.navigator.openItem(it) }) } }
+                }
+                if (missing.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Not in your libraries") }
+                    items(missing.size) { i -> WantedCard(missing[i].item) }
+                }
+            }
+        }
+    }
+}
+
+/** Nothing here to open or play, so the one thing it offers is coming off the list. */
+@Composable
+private fun WantedCard(item: PlexItem) {
+    val graph = LocalGraph.current
+    val api = LocalApi.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Shape.Card).background(Tone.Curtain)) {
+            Artwork(item.posterPath, 320, 480, Modifier.fillMaxSize().alpha(.55f))
+            RoundButton(Icons.Rounded.BookmarkRemove, "Remove ${item.title} from your watchlist", {
+                graph.scope.launch {
+                    try { graph.watchlist.set(item, false); api.revision.value++ } catch (e: PlexException) { graph.hud.say(e.message.orEmpty()) }
+                }
+            }, Modifier.align(Alignment.BottomEnd).padding(6.dp), size = 48.dp)
+        }
+        Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.year?.toString().orEmpty(), color = Tone.Muted, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
 fun CollectionScreen(list: PlexItem) {
     val graph = LocalGraph.current
     val api = LocalApi.current
     LaunchedEffect(list) { graph.navigator.setMood(list.blurColors) }
     load("list/${list.ratingKey}") { listItems(list) }.Show { items ->
         val playable = items.filter { it.isPlayable }
-        fun start(order: List<PlexItem>) = graph.watch(api, order.first(), queue = order.drop(1))
+        fun start(order: List<PlexItem>) = graph.watch(api, order.first(), rest = order.drop(1))
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(horizontal = LocalWindow.current.inset, vertical = if (LocalWindow.current.short) 10.dp else 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 BackButton()
@@ -176,6 +225,31 @@ fun CollectionScreen(list: PlexItem) {
                 }
             }
             if (items.isEmpty()) Notice("This list is empty", null) else ItemGrid(items, graph.navigator::openItem)
+        }
+    }
+}
+
+@Composable
+fun PersonScreen(person: Route.Person) {
+    val nav = LocalGraph.current.navigator
+    LaunchedEffect(person) { nav.setMood(null) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = LocalWindow.current.inset, vertical = if (LocalWindow.current.short) 10.dp else 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            BackButton()
+            Portrait(person.name, person.photo, Modifier.size(72.dp))
+            Text(person.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        load("credits/${person.id}") { credits(person.personId, person.field) }.Show { c ->
+            val groups = listOf("Films" to c.films, "TV shows" to c.shows, (if (person.field == "actor") "Guest appearances" else "Episodes") to c.guest).filter { it.second.isNotEmpty() }
+            if (groups.isEmpty()) return@Show Notice("Nothing else with ${person.name} in your libraries", null)
+            LazyVerticalGrid(
+                Grid, contentPadding = GridPadding, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                groups.forEach { (title, items) ->
+                    item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(title) }
+                    items(items.size) { PosterCard(items[it], { nav.openItem(items[it]) }) }
+                }
+            }
         }
     }
 }

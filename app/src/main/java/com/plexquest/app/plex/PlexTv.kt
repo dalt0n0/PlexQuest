@@ -6,8 +6,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 /** plex.tv: device linking, Plex Home users and the list of servers. */
-class PlexTv(private val http: PlexHttp, base: String = "https://plex.tv") {
+class PlexTv(private val http: PlexHttp, base: String = "https://plex.tv", discover: String = "https://discover.provider.plex.tv") {
     private val root = base.toHttpUrl()
+    private val catalogue = discover.toHttpUrl()
 
     private fun url(path: String, block: HttpUrl.Builder.() -> Unit = {}) =
         root.newBuilder().addPathSegments(path).apply(block).build()
@@ -29,6 +30,25 @@ class PlexTv(private val http: PlexHttp, base: String = "https://plex.tv") {
             .post(FormBody.Builder().build())
             .build()
         return http.json<HomeUser>(request).authToken ?: throw PlexException("Couldn't switch to ${user.title}")
+    }
+
+    /** Everything on the watchlist, newest first. */
+    suspend fun watchlist(token: String): List<PlexItem> {
+        val all = mutableListOf<PlexItem>()
+        while (true) {
+            val url = catalogue.newBuilder().addPathSegments("library/sections/watchlist/all")
+                .addQueryParameter("sort", "watchlistedAt:desc").addQueryParameter("includeCollections", "1").addQueryParameter("includeExternalMedia", "1")
+                .addQueryParameter("X-Plex-Container-Start", "${all.size}").addQueryParameter("X-Plex-Container-Size", "100").build()
+            val page = http.json<ContainerEnvelope>(Request.Builder().url(url).header(PlexHttp.TOKEN, token).build()).container
+            all += page.metadata
+            if (page.metadata.isEmpty() || all.size >= (page.totalSize ?: 0)) return all
+        }
+    }
+
+    suspend fun setWatchlisted(token: String, item: PlexItem, on: Boolean) {
+        val id = item.guid?.substringAfterLast('/') ?: return
+        val url = catalogue.newBuilder().addPathSegments(if (on) "actions/addToWatchlist" else "actions/removeFromWatchlist").addQueryParameter("ratingKey", id).build()
+        http.text(Request.Builder().url(url).header(PlexHttp.TOKEN, token).put(FormBody.Builder().build()).build())
     }
 
     suspend fun servers(token: String): List<Resource> = http.json<List<Resource>>(

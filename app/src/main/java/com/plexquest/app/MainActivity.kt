@@ -15,11 +15,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -27,15 +29,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.plexquest.app.data.Session
+import com.plexquest.app.playback.Frame
 import com.plexquest.app.playback.PlayerController
 import com.plexquest.app.ui.DockedPlayer
 import com.plexquest.app.ui.LocalApi
@@ -43,7 +53,9 @@ import com.plexquest.app.ui.LocalGraph
 import com.plexquest.app.ui.PlayerControls
 import com.plexquest.app.ui.PlexQuestTheme
 import com.plexquest.app.ui.Prompt
+import com.plexquest.app.ui.Shape
 import com.plexquest.app.ui.Subtitles
+import com.plexquest.app.ui.Tone
 import com.plexquest.app.ui.screens.BrowseApp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -97,6 +109,8 @@ fun WindowRoot(picture: @Composable () -> Unit) {
     val stack by graph.navigator.stack.collectAsState()
     val docked by graph.hud.docked.collectAsState()
     val controls by graph.hud.visible.collectAsState()
+    val settings by graph.prefs.settings.collectAsState()
+    val note by graph.hud.note.collectAsState()
     val api = (session as? Session.Ready)?.api
     val watching = state.active && api != null
     val full = watching && !docked
@@ -117,13 +131,26 @@ fun WindowRoot(picture: @Composable () -> Unit) {
                     .clickable(remember { MutableInteractionSource() }, null) { if (docked) graph.hud.dock(false) else graph.player.toggle() },
                 Alignment.Center,
             ) {
-                Box(Modifier.aspectRatio(state.aspect)) {
-                    picture()
-                    if (!docked) Subtitles(Modifier.fillMaxSize())
+                BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
+                    val f = Frame.of(maxWidth.value, maxHeight.value, state.aspect, state.stereo, settings.fillWindow && !docked)
+                    Box(Modifier.size(f.width.dp, f.height.dp).clipToBounds()) {
+                        Box(Modifier.layout { measurable, limits ->
+                            val p = measurable.measure(Constraints.fixed(f.surfaceWidth.dp.roundToPx(), f.surfaceHeight.dp.roundToPx()))
+                            layout(limits.maxWidth, limits.maxHeight) { p.place(f.x.dp.roundToPx(), f.y.dp.roundToPx()) }
+                        }) { picture() }
+                        if (!docked) Subtitles(Modifier.fillMaxSize())
+                    }
                 }
             }
             if (full && !controls) Box(Modifier.fillMaxSize().padding(16.dp), Alignment.BottomEnd) { Prompt(state) }
             AnimatedVisibility(full && controls, enter = fadeIn(), exit = fadeOut()) { PlayerControls(Modifier.fillMaxSize()) }
+        }
+        note?.let {
+            Text(
+                it, Modifier.align(Alignment.TopCenter).padding(24.dp).clip(Shape.Pill).background(Tone.Cream).padding(horizontal = 22.dp, vertical = 12.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                color = Tone.Velvet, style = MaterialTheme.typography.titleMedium,
+            )
         }
     }
 }

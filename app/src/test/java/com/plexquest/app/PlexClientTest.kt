@@ -89,12 +89,74 @@ class PlexClientTest {
                 r.path!!.startsWith("/hubs/continueWatching") -> """{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"movie"}]}}"""
                 r.path!!.startsWith("/hubs") -> """{"MediaContainer":{"Hub":[
                     {"title":"Continue","hubIdentifier":"home.continueWatching","Metadata":[{"ratingKey":"1","type":"movie"}]},
+                    {"title":"Continue Watching","hubIdentifier":"home.continue","Metadata":[{"ratingKey":"1","type":"movie"}]},
                     {"title":"Albums","hubIdentifier":"home.music.recent","Metadata":[{"ratingKey":"5","type":"album"}]},
                     {"title":"New films","hubIdentifier":"home.movies.recent","more":"1","Metadata":[{"ratingKey":"2","type":"movie"}]}]}}"""
                 else -> null
             }
         }
         assertEquals(listOf("Continue watching", "New films"), api(s).home().map { it.title })
+    }
+
+    @Test fun `credits gather every library and skip episodes of shows already listed`() = runBlocking<Unit> {
+        val s = server { r ->
+            val p = r.path!!
+            when {
+                p.endsWith("/library/sections") -> """{"MediaContainer":{"Directory":[{"key":"1","type":"movie"},{"key":"2","type":"show"},{"key":"3","type":"artist"}]}}"""
+                "actor=77" !in p -> null
+                p.startsWith("/library/sections/1/all") -> """{"MediaContainer":{"Metadata":[{"ratingKey":"10","type":"movie"}]}}"""
+                "type=2" in p -> """{"MediaContainer":{"Metadata":[{"ratingKey":"20","type":"show"}]}}"""
+                "type=4" in p -> """{"MediaContainer":{"Metadata":[{"ratingKey":"21","type":"episode","grandparentRatingKey":"20"},{"ratingKey":"31","type":"episode","grandparentRatingKey":"30"}]}}"""
+                else -> null
+            }
+        }
+        val c = api(s).credits("77")
+        assertEquals(listOf("10"), c.films.map { it.ratingKey })
+        assertEquals(listOf("20"), c.shows.map { it.ratingKey })
+        assertEquals(listOf("31"), c.guest.map { it.ratingKey })
+    }
+
+    @Test fun `watchlist gathers every page and is matched to the server by guid`() = runBlocking<Unit> {
+        val seen = mutableListOf<String>()
+        val s = server { r ->
+            val p = r.path!!; seen += "${r.method} $p ${r.getHeader("X-Plex-Token")}"
+            when {
+                "watchlist/all" in p && "Start=0" in p -> """{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"a","guid":"plex://movie/a","type":"movie","title":"A"}]}}"""
+                "watchlist/all" in p -> """{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"b","guid":"plex://show/b","type":"show","title":"B"}]}}"""
+                p.startsWith("/library/all") && "type=1" in p -> """{"MediaContainer":{"Metadata":[{"ratingKey":"10","guid":"plex://movie/a","type":"movie"}]}}"""
+                p.startsWith("/library/all") -> """{"MediaContainer":{}}"""
+                "addToWatchlist" in p -> "{}"
+                else -> null
+            }
+        }
+        val http = PlexHttp("me")
+        val tv = PlexTv(http, s.url("/").toString(), s.url("/").toString())
+        val wanted = tv.watchlist("viewer")
+        assertEquals(listOf("A", "B"), wanted.map { it.title })
+        val found = api(s).findHere(wanted)
+        assertEquals(listOf("10", null), found.map { it.here?.ratingKey })
+        tv.setWatchlisted("viewer", wanted[0], true)
+        assertTrue(seen.toString(), seen.last().startsWith("PUT /actions/addToWatchlist?ratingKey=a viewer"))
+    }
+
+    @Test fun `play picks the right episode of a show and the unwatched part of a season`() = runBlocking<Unit> {
+        val s = server { r ->
+            when {
+                r.path!!.startsWith("/library/metadata/new/allLeaves") -> """{"MediaContainer":{"Metadata":[{"ratingKey":"special","type":"episode","parentIndex":0},{"ratingKey":"pilot","type":"episode","parentIndex":1}]}}"""
+                r.path!!.startsWith("/library/metadata/new") -> """{"MediaContainer":{"Metadata":[{"ratingKey":"new","type":"show"}]}}"""
+                r.path!!.startsWith("/library/metadata/s1/children") -> """{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"episode","viewCount":1},{"ratingKey":"2","type":"episode"}]}}"""
+                else -> null
+            }
+        }
+        assertEquals(listOf("pilot"), api(s).playable(PlexItem(ratingKey = "new", type = "show")).map { it.ratingKey })
+        assertEquals(listOf("2"), api(s).playable(PlexItem(ratingKey = "s1", type = "season")).map { it.ratingKey })
+    }
+
+    @Test fun `conversion starts where the viewer resumes`() {
+        val media = Media("1", height = 2160, parts = listOf(Part("1")))
+        val plan = com.plexquest.app.playback.PlaybackPlan(com.plexquest.app.playback.Delivery.CONVERT_ALL, media, 0, media.parts[0], null, null)
+        val url = com.plexquest.app.playback.PlaybackPlanner.transcodeUrl(api(server { null }), "9", plan, "s", 857_400)
+        assertTrue(url, "offset=857&" in url && "videoResolution=1920x1080" in url && "maxVideoBitrate=20000" in url)
     }
 
     @Test fun `next episode crosses seasons and stops at the end`() = runBlocking<Unit> {

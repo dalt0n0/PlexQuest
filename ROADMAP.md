@@ -7,8 +7,5 @@ PlexQuest is a window for watching Plex while you do other things. Ideas are jud
 - [ ] Signed release builds
 
 ## Later
-- [ ] Browse in one window while watching in another
-- [ ] Show one eye of 3D files
-- [ ] Watchlist
 - [ ] Downloads
 - [ ] Music library

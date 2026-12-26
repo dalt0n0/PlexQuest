@@ -28,7 +28,7 @@ class DeviceDecoders : DecoderSupport {
         val c = codec.lowercase()
         if (c.startsWith("pcm")) return true
         val mime = AUDIO[c] ?: return false
-        return find(mime).isNotEmpty()
+        return find(mime).isNotEmpty() || ExtraDecoders.audio(mime)
     }
 
     private companion object {

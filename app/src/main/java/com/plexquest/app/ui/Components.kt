@@ -5,7 +5,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -101,6 +104,7 @@ val Target = 56.dp
  * Everything pressable goes through here: a laser pointer wobbles, so a target must light up
  * clearly the moment it is hovered and respond the moment it is pressed.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Pressable(
     onClick: () -> Unit,
@@ -109,6 +113,7 @@ fun Pressable(
     enabled: Boolean = true,
     selected: Boolean? = null,
     grow: Float = 1f,
+    onHold: (() -> Unit)? = null,
     content: @Composable BoxScope.(hot: Boolean) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -122,7 +127,7 @@ fun Pressable(
             .scale(scale)
             .graphicsLayer { alpha = if (enabled) 1f else .45f }
             .hoverable(source, enabled)
-            .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(source, null, enabled, role = Role.Button, onLongClickLabel = onHold?.let { "More actions" }, onLongClick = onHold, onClick = onClick)
             .semantics {
                 if (label != null) contentDescription = label
                 if (selected != null) this.selected = selected
@@ -240,15 +245,34 @@ private fun BoxScope.WatchBadge(item: PlexItem) {
 }
 
 @Composable
-fun PosterCard(item: PlexItem, onClick: () -> Unit, modifier: Modifier = Modifier) =
-    Pressable(onClick, modifier, label = item.displayTitle, grow = 1.04f) { hot ->
+fun PosterCard(item: PlexItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val menu = menuFor(item)
+    Pressable(onClick, modifier, label = item.displayTitle, grow = 1.04f, onHold = menu) { hot ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArt(item.posterPath, item.displayTitle, 320, 480, hot, Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-                ProgressLine(item.progress); WatchBadge(item)
+                ProgressLine(item.progress); WatchBadge(item); MenuButton(item, hot, menu)
             }
             CardCaption(item.displayTitle, posterNote(item))
         }
     }
+}
+
+/** Quick actions, or null for things this server has no copy of. */
+@Composable
+private fun menuFor(item: PlexItem): (() -> Unit)? {
+    val nav = LocalGraph.current.navigator
+    return if (item.type in PlexApi.VIDEO_TYPES || item.type == "playlist") ({ nav.showMenu(item) }) else null
+}
+
+/** Appears under the pointer; pressing and holding the card does the same for hands. */
+@Composable
+private fun BoxScope.MenuButton(item: PlexItem, hot: Boolean, onOpen: (() -> Unit)?) {
+    if (hot && onOpen != null) Pressable(onOpen, Modifier.align(Alignment.TopStart).padding(6.dp), label = "More actions for ${item.displayTitle}") { over ->
+        Box(Modifier.size(48.dp).clip(Shape.Pill).background(if (over) Tone.Cream else Tone.Scrim), Alignment.Center) {
+            Icon(Icons.Rounded.MoreVert, null, tint = if (over) Tone.Velvet else Tone.Cream)
+        }
+    }
+}
 
 private fun posterNote(item: PlexItem) = when (item.type) {
     "episode" -> item.episodeCode
@@ -259,16 +283,18 @@ private fun posterNote(item: PlexItem) = when (item.type) {
 
 /** Wide card for things already under way, where the scene is a better reminder than the poster. */
 @Composable
-fun SceneCard(item: PlexItem, onClick: () -> Unit, modifier: Modifier = Modifier, listing: Boolean = false) =
-    Pressable(onClick, modifier, label = item.displayTitle, grow = 1.03f) { hot ->
+fun SceneCard(item: PlexItem, onClick: () -> Unit, modifier: Modifier = Modifier, listing: Boolean = false) {
+    val menu = menuFor(item)
+    Pressable(onClick, modifier, label = item.displayTitle, grow = 1.03f, onHold = menu) { hot ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CardArt(if (item.type == "episode") item.thumb else item.backdropPath, item.title, 560, 315, hot, Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-                ProgressLine(item.progress); WatchBadge(item)
+                ProgressLine(item.progress); WatchBadge(item); MenuButton(item, hot, menu)
             }
             if (listing) CardCaption(listOfNotNull(item.index, item.title).joinToString(". "), item.duration?.let(::shortTime))
             else CardCaption(item.displayTitle, listOfNotNull(item.episodeCode, if (item.progress > 0) "${shortTime(item.remainingMs)} left" else null).joinToString(", ").ifEmpty { item.year?.toString() })
         }
     }
+}
 
 @Composable
 private fun CardCaption(title: String, note: String?) = Column(Modifier.padding(horizontal = 2.dp)) {

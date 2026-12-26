@@ -38,12 +38,14 @@ fun SettingsScreen(session: Session.Ready) {
         Text("Settings", style = if (LocalWindow.current.narrow) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium)
         Group("While you do other things") {
             Toggle("Keep playing when the window is hidden", "Sound carries on when you minimise PlexQuest or open a full-screen app", s.playWhenHidden) { on -> set { it.copy(playWhenHidden = on) } }
+            Toggle("Pause when you take the headset off", null, s.pauseOffHead) { on -> set { it.copy(pauseOffHead = on) } }
             Toggle("Play over other apps", "Turn this off to pause whenever another app plays sound", s.shareSound) { on -> set { it.copy(shareSound = on) } }
             Stepper("Volume in PlexQuest", "${(s.volume * 100).toInt()}%", s.volume, 0f..1f, .1f) { v -> set { it.copy(volume = v) } }
         }
         Group("Picture and sound") {
             Options("Quality at home", Quality.entries, s.quality, { it.label }) { q -> set { it.copy(quality = q) } }
             Options("Quality away from home", Quality.entries, s.remoteQuality, { it.label }) { q -> set { it.copy(remoteQuality = q) } }
+            Toggle("Fill the window", "Crops the edges of the picture instead of showing black bars", s.fillWindow) { on -> set { it.copy(fillWindow = on) } }
             Toggle("Convert HDR to standard colour", "Turn this on if HDR films look washed out", s.convertHdr) { on -> set { it.copy(convertHdr = on) } }
         }
         Group("While you watch") {

@@ -11,20 +11,27 @@ PlexQuest is a native 2D app, not a VR scene. Put it next to your browser, shrin
 - Keeps playing when you click into another app, and can keep the sound going when the window is hidden
 - Its own volume, so you can turn the film down under a call or another app
 - Shrinks the film to a strip at the bottom while you browse for the next one
+- Pauses when you take the headset off, if you like
 - Appears in the system media controls; a paired keyboard works too (Space or K, J, L)
 
 **Your library**
 - Sign in with a code at plex.tv/link, with Plex Home users and PINs
 - Films, shows, seasons, episodes, collections, playlists and search
 - Sort, filter by genre or unwatched, and jump by letter in large libraries
-- Continue watching, watched state, cast, trailers and related titles
+- Continue watching, watched state, trailers and related titles
+- Everything by an actor, director, genre or studio, one click from any title
+- Your Plex watchlist, sorted by what is already in your libraries
+- Quick actions on every poster: point at it, or press and hold
 
 **Playback**
 - Plays the original file when the headset can, converts only the sound when that is enough, and converts the picture last
 - Audio tracks, text and picture subtitles, chapters, thumbnails while scrubbing, speed and quality
 - Skip intro and credits, next episode, play all and shuffle, sleep timer
+- An Up Next queue you can add to while something plays
+- Fill the window, or keep the whole picture; 3D files show one eye
+- Finds missing subtitles through your Plex server
 
-Not included: music, photos, live TV, downloads. 3D files play as a flat picture showing both halves.
+Not included: music, photos, live TV, downloads.
 
 ---
 
@@ -66,6 +73,10 @@ cd PlexQuest
 ```
 
 The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+
+### TrueHD and DTS
+
+Quest has no decoder for these. Without one, PlexQuest uses another track in the file if there is a match, or has the server convert the sound. To decode them on the headset, run `scripts/build-audio-decoders.sh` on Linux before building; GitHub builds do this for you. It uses FFmpeg under the LGPL: see [licenses/FFmpeg.md](licenses/FFmpeg.md).
 
 ---
 

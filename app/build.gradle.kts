@@ -83,6 +83,8 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)
+    // Optional TrueHD and DTS decoder; see scripts/build-audio-decoders.sh.
+    implementation(fileTree("libs") { include("*.aar") })
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

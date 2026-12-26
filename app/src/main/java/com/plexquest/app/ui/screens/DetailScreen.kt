@@ -58,6 +58,8 @@ private fun TitlePage(item: PlexItem) {
             )
             if (item.progress > 0) RoundButton(Icons.Rounded.Replay, "Play from the start", { graph.watch(api, item, fromStart = true, mediaId = version) })
             WatchedButton(item)
+            WatchlistButton(item)
+            LineUpButton(item)
             if (trailer != null) SecondaryButton("Trailer", { graph.watch(api, trailer) })
             if (item.media.size > 1) SecondaryButton("Versions", { choosing = true })
             if (item.type == "episode" && item.grandparentRatingKey != null) {
@@ -91,6 +93,7 @@ private fun ShowPage(show: PlexItem, startSeason: String?) {
                 (if (next.progress > 0) "Resume " else "Play ") + (next.episodeCode ?: next.title), { graph.watch(api, next) }, icon = Icons.Rounded.PlayArrow,
             )
             WatchedButton(show)
+            WatchlistButton(show)
         },
     ) {
         if (season != null) item {
@@ -135,6 +138,44 @@ private fun WatchedButton(item: PlexItem) {
 }
 
 @Composable
+private fun WatchlistButton(item: PlexItem) {
+    if (!item.canWatchlist) return
+    val graph = LocalGraph.current
+    val list by graph.watchlist.items.collectAsState()
+    LaunchedEffect(Unit) { orNull { graph.watchlist.ensure() } }
+    val saved = list?.let { l -> l.any { it.guid == item.guid } } ?: return
+    var shown by remember(item.guid, saved) { mutableStateOf(saved) }
+    RoundButton(if (shown) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (shown) "Remove from watchlist" else "Add to watchlist", {
+        val to = !shown
+        shown = to
+        graph.scope.launch { try { graph.watchlist.set(item, to) } catch (e: PlexException) { shown = !to; graph.hud.say(e.message.orEmpty()) } }
+    }, active = shown)
+}
+
+/** Only offered while something is playing, since that is when there is a queue to join. */
+@Composable
+private fun LineUpButton(item: PlexItem) {
+    val graph = LocalGraph.current
+    val playing by graph.player.state.collectAsState()
+    if (playing.active && playing.item?.ratingKey != item.ratingKey) RoundButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to Up Next", {
+        graph.player.lineUp(listOf(item), first = false)
+        graph.hud.say("Added to Up Next")
+    })
+}
+
+/** Ways on to similar titles in the same library. */
+@Composable
+private fun Kinds(item: PlexItem) {
+    val nav = LocalGraph.current.navigator
+    val section = item.librarySectionID ?: return
+    fun go(genre: Tag? = null, studio: String? = null) = nav.open(Route.Library(section, item.librarySectionTitle ?: "your library", item.type, genre, studio))
+    LazyRow(contentPadding = PaddingValues(horizontal = LocalWindow.current.inset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(item.genres.filter { it.id.isNotEmpty() }) { g -> Choice(g.tag, false, { go(genre = g) }) }
+        item.studio?.takeIf { it.isNotBlank() }?.let { s -> item { Choice("More from $s", false, { go(studio = s) }) } }
+    }
+}
+
+@Composable
 private fun Page(
     item: PlexItem, extra: @Composable ColumnScope.() -> Unit, actions: @Composable RowScope.() -> Unit, middle: LazyListScope.() -> Unit,
 ) {
@@ -143,11 +184,13 @@ private fun Page(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item { Hero(item, null, tall = true, extra = extra, actions = actions) }
         middle()
-        if (item.roles.isNotEmpty()) item {
+        if ((item.type == "movie" || item.type == "show") && (item.genres.isNotEmpty() || item.studio != null)) item { Kinds(item) }
+        if (item.roles.isNotEmpty() || item.directors.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SectionTitle(item.directors.firstOrNull()?.let { "Cast, directed by ${it.tag}" } ?: "Cast", Modifier.padding(horizontal = LocalWindow.current.inset))
+                SectionTitle(if (item.directors.isEmpty()) "Cast" else "Cast and director", Modifier.padding(horizontal = LocalWindow.current.inset))
                 LazyRow(contentPadding = PaddingValues(horizontal = LocalWindow.current.inset), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(item.roles.take(20)) { Person(it) }
+                    items(item.directors) { Person(Role(it.id, it.tag, "Director", it.thumb), "director") }
+                    items(item.roles.take(20)) { Person(it, "actor") }
                 }
             }
         }
@@ -156,11 +199,23 @@ private fun Page(
 }
 
 @Composable
-private fun Person(role: Role) = Column(Modifier.width(116.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-    Box(Modifier.size(100.dp).clip(Shape.Pill).background(Tone.Veil), Alignment.Center) {
-        Text(role.tag.split(' ').mapNotNull { it.firstOrNull() }.take(2).joinToString(""), color = Tone.Muted, style = MaterialTheme.typography.headlineMedium)
-        Artwork(role.thumb, 200, 200, Modifier.fillMaxSize().clip(Shape.Pill))
+private fun Person(role: Role, field: String) {
+    val nav = LocalGraph.current.navigator
+    Pressable(
+        { nav.open(Route.Person(role.id, role.tag, role.thumb, field)) }, Modifier.width(116.dp), enabled = role.id.isNotEmpty(), grow = 1.05f,
+        label = listOfNotNull(role.tag, role.role).joinToString(" as "),
+    ) { hot ->
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+            Portrait(role.tag, role.thumb, Modifier.size(100.dp).border(3.dp, if (hot) Tone.Cream else Color.Transparent, Shape.Pill))
+            Text(role.tag, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2)
+            Text(role.role.orEmpty(), color = Tone.Muted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
-    Text(role.tag, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2)
-    Text(role.role.orEmpty(), color = Tone.Muted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** Initials stand in until a photo arrives, or for good when there isn't one. */
+@Composable
+fun Portrait(name: String, photo: String?, modifier: Modifier) = Box(modifier.clip(Shape.Pill).background(Tone.Veil), Alignment.Center) {
+    Text(name.split(' ').mapNotNull { it.firstOrNull() }.take(2).joinToString(""), color = Tone.Muted, style = MaterialTheme.typography.headlineMedium)
+    Artwork(photo, 240, 240, Modifier.fillMaxSize().padding(3.dp).clip(Shape.Pill))
 }

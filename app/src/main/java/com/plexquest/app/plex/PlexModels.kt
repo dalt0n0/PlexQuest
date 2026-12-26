@@ -52,6 +52,7 @@ data class MediaContainer(
     @SerialName("Directory") val directories: List<Directory> = emptyList(),
     @SerialName("Metadata") val metadata: List<PlexItem> = emptyList(),
     @SerialName("Hub") val hubs: List<Hub> = emptyList(),
+    @SerialName("Stream") val streams: List<Stream> = emptyList(),
 )
 
 @Serializable
@@ -77,6 +78,10 @@ data class Hub(
 data class PlexItem(
     @Serializable(FlexString::class) val ratingKey: String = "",
     val key: String = "",
+    /** The same on every server, and on plex.tv. */
+    val guid: String? = null,
+    @Serializable(FlexString::class) val librarySectionID: String? = null,
+    val librarySectionTitle: String? = null,
     val type: String = "",
     val subtype: String? = null,
     val title: String = "",
@@ -117,6 +122,8 @@ data class PlexItem(
     @SerialName("OnDeck") val onDeck: OnDeck? = null,
     @SerialName("Extras") val extras: OnDeck? = null,
 ) {
+    /** Home videos and unmatched files have no plex.tv entry to put on a watchlist. */
+    val canWatchlist get() = (type == "movie" || type == "show") && guid.orEmpty().startsWith("plex://")
     val isPlayable get() = type == "movie" || type == "episode" || type == "clip"
     val isWatched: Boolean
         get() = if (type == "show" || type == "season") (leafCount ?: 0) > 0 && viewedLeafCount == leafCount
@@ -149,8 +156,20 @@ data class PlexItem(
 }
 
 @Serializable data class OnDeck(@SerialName("Metadata") val metadata: List<PlexItem> = emptyList())
-@Serializable data class Tag(val tag: String = "")
-@Serializable data class Role(val tag: String = "", val role: String? = null, val thumb: String? = null)
+@Serializable
+data class Tag(@Serializable(FlexString::class) val id: String = "", val tag: String = "", val thumb: String? = null)
+@Serializable
+data class Role(
+    @Serializable(FlexString::class) val id: String = "",
+    val tag: String = "",
+    val role: String? = null,
+    val thumb: String? = null,
+)
+
+/** Everything on the server that credits one person. */
+data class Credits(val films: List<PlexItem>, val shows: List<PlexItem>, val guest: List<PlexItem>)
+/** A watchlist title, and the server's own copy when it has one. */
+data class Wanted(val item: PlexItem, val here: PlexItem?)
 @Serializable data class Image(val type: String = "", val url: String = "")
 
 @Serializable
@@ -230,6 +249,9 @@ data class Stream(
     val extendedDisplayTitle: String? = null,
     /** Present only for sidecar files the server can hand over separately. */
     val key: String? = null,
+    /** Where a subtitle search found it. */
+    val providerTitle: String? = null,
+    @Serializable(FlexBoolean::class) val hearingImpaired: Boolean = false,
     val channels: Int? = null,
     val bitDepth: Int? = null,
     val profile: String? = null,

@@ -4,6 +4,7 @@ package com.plexquest.app.playback
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -53,11 +54,21 @@ data class PlayerState(
     val durationMs: Long = 0,
     val speed: Float = 1f,
     val marker: Marker? = null,
-    val nextUp: PlexItem? = null,
+    /** Lined up by hand; survives starting something else. */
+    val queue: List<PlexItem> = emptyList(),
+    /** What is left of the playlist or season being played. */
+    val rest: List<PlexItem> = emptyList(),
+    /** The next episode of the same show, for when nothing else is lined up. */
+    val following: PlexItem? = null,
+    val stereo: Stereo = Stereo.OFF,
     val sleepAt: SleepTimer? = null,
     val error: String? = null,
+    /** The server is falling behind because it has to draw subtitles into the picture. */
+    val subtitlesTooSlow: Boolean = false,
 ) {
     val active get() = item != null
+    val upcoming get() = queue + rest
+    val nextUp: PlexItem? get() = queue.firstOrNull() ?: rest.firstOrNull() ?: following
     val aspect get() = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight else 16f / 9f
     val chapters: List<Chapter> get() = item?.chapters.orEmpty()
 }
@@ -88,11 +99,14 @@ class PlayerController(
 
     private var api: PlexApi? = null
     private var session = ""
+    private var stalledFor = 0L
+    private var interruptions = 0
+    private var expectLoading = true
     private var loadJob: Job? = null
     private var startJob: Job? = null
     private var tickJob: Job? = null
     private var choices = Choices()
-    private var queue: List<PlexItem> = emptyList()
+    private var stereo: Stereo? = null
     private var fromStart = false
     private val dismissedMarkers = mutableSetOf<Marker>()
     private var surface: Surface? = null
@@ -106,7 +120,7 @@ class PlayerController(
 
     /** Also handed to the media session, which gives the headset's own media controls something to drive. */
     val exo: ExoPlayer by lazy {
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http.client)))
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -127,16 +141,16 @@ class PlayerController(
 
     // ── Starting and stopping ───────────────────────────────────────────────
 
-    /** Plays [item], then whatever is in [queue]; an episode with no queue leads on to the next one. */
-    fun play(api: PlexApi, item: PlexItem, fromStart: Boolean = false, mediaId: String? = null, queue: List<PlexItem> = emptyList()) {
+    /** Plays [item], then anything lined up by hand, then [rest], then the next episode of the same show. */
+    fun play(api: PlexApi, item: PlexItem, fromStart: Boolean = false, mediaId: String? = null, rest: List<PlexItem> = emptyList()) {
         finishCurrent()
         this.api = api
-        this.queue = queue.drop(1)
+        stereo = null
         this.fromStart = fromStart
         choices = Choices(mediaId = mediaId)
         // The caller's copy is enough to dim the lights while the full record loads.
         _state.value = PlayerState(
-            item = item, buffering = true, durationMs = item.duration ?: 0, nextUp = queue.firstOrNull(),
+            item = item, buffering = true, durationMs = item.duration ?: 0, queue = _state.value.queue, rest = rest,
             speed = _state.value.speed, sleepAt = _state.value.sleepAt,
         )
         _position.value = if (fromStart) 0 else item.viewOffset ?: 0
@@ -145,9 +159,9 @@ class PlayerController(
                 val full = api.item(item.ratingKey)
                 _state.update { it.copy(item = full, durationMs = full.duration ?: 0) }
                 start(full, if (fromStart) 0 else full.viewOffset ?: 0)
-                if (queue.isEmpty() && full.type == "episode") {
+                if (full.type == "episode") {
                     val next = orNull { api.nextEpisode(full) }
-                    _state.update { it.copy(nextUp = next) }
+                    _state.update { it.copy(following = next) }
                 }
             } catch (e: PlexException) {
                 _state.update { it.copy(buffering = false, error = e.message) }
@@ -174,7 +188,8 @@ class PlayerController(
         endTranscode()
         _state.update {
             it.copy(
-                plan = plan, error = null, buffering = true,
+                plan = plan, error = null, buffering = true, subtitlesTooSlow = false,
+                stereo = stereo ?: Stereo.detect(plan.part.file),
                 videoWidth = plan.media.width ?: 0, videoHeight = plan.media.height ?: 0,
             )
         }
@@ -186,7 +201,11 @@ class PlayerController(
                 // The transcoder reads its track choice from the server's saved selection.
                 orNull { api.selectStreams(plan.part.id, plan.audio?.id, plan.subtitle?.id.takeIf { plan.burnSubtitle }) }
             }
-            exo.setMediaItem(mediaItem(api, item, plan), fromMs)
+            Log.i(TAG, "start ${plan.delivery} at ${fromMs / 1000}s: ${plan.part.container} ${plan.media.height}p ${plan.media.videoCodec}/${plan.audio?.codec}/${plan.subtitle?.codec}, ${api.server.kind}, ${plan.reason}; sound ${plan.part.audio.map { it.codec + "/" + it.languageCode }}, text ${plan.part.subtitles.count(PlaybackPlanner::canSideload)} of ${plan.part.subtitles.size}")
+            stalledFor = 0
+            interruptions = 0
+            expectLoading = true
+            exo.setMediaItem(mediaItem(api, item, plan, fromMs), fromMs)
             exo.playbackParameters = PlaybackParameters(_state.value.speed)
             exo.prepare()
             exo.play()
@@ -194,7 +213,7 @@ class PlayerController(
         }
     }
 
-    private fun mediaItem(api: PlexApi, item: PlexItem, plan: PlaybackPlan): MediaItem {
+    private fun mediaItem(api: PlexApi, item: PlexItem, plan: PlaybackPlan, fromMs: Long): MediaItem {
         val sidecars = plan.part.subtitles.filter(PlaybackPlanner::canSideload).map { s ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(api.url(s.key!!).toString()))
                 .setId(SIDECAR + s.id)
@@ -214,7 +233,7 @@ class PlayerController(
         return if (plan.delivery == Delivery.DIRECT) {
             builder.setUri(api.url(plan.part.key).toString()).build()
         } else {
-            builder.setUri(PlaybackPlanner.transcodeUrl(api, item.ratingKey, plan, session))
+            builder.setUri(PlaybackPlanner.transcodeUrl(api, item.ratingKey, plan, session, fromMs))
                 .setMimeType(MimeTypes.APPLICATION_M3U8).build()
         }
     }
@@ -268,6 +287,7 @@ class PlayerController(
     fun seekTo(ms: Long) {
         val end = _state.value.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = ms.coerceIn(0, end)
+        expectLoading = true
         exo.seekTo(target)
         _position.value = target
         updateMarker(target)
@@ -282,14 +302,76 @@ class PlayerController(
 
     fun retry() {
         val item = _state.value.item ?: return
-        if (_state.value.plan == null) return play(api ?: return, item, fromStart, choices.mediaId, listOfNotNull(_state.value.nextUp) + queue)
+        if (_state.value.plan == null) return play(api ?: return, item, fromStart, choices.mediaId, _state.value.rest)
         choices = choices.copy(forceConvert = false)
         start(item, _position.value)
     }
 
     fun playNext() {
-        val next = _state.value.nextUp ?: return
-        play(api ?: return, next, fromStart = next.isWatched, queue = queue)
+        val s = _state.value
+        if (s.upcoming.isNotEmpty()) return playUpcoming(0)
+        val next = s.following ?: return
+        play(api ?: return, next, fromStart = next.isWatched)
+    }
+
+    // ── Up Next ─────────────────────────────────────────────────────────────
+
+    fun lineUp(items: List<PlexItem>, first: Boolean) = _state.update {
+        if (it.active) it.copy(queue = if (first) items + it.queue else it.queue + items) else it
+    }
+
+    /** Jumps to a title in [PlayerState.upcoming]. Skipping ahead in a playlist leaves the skipped part behind. */
+    fun playUpcoming(at: Int) {
+        val s = _state.value
+        val item = s.upcoming.getOrNull(at) ?: return
+        val inQueue = at < s.queue.size
+        if (inQueue) _state.update { it.copy(queue = s.queue.without(at)) }
+        play(api ?: return, item, fromStart = item.isWatched, rest = if (inQueue) s.rest else s.rest.drop(at - s.queue.size + 1))
+    }
+
+    fun removeUpcoming(at: Int) = _state.update {
+        if (at < it.queue.size) it.copy(queue = it.queue.without(at)) else it.copy(rest = it.rest.without(at - it.queue.size))
+    }
+
+    fun moveToFront(at: Int) {
+        val item = _state.value.upcoming.getOrNull(at) ?: return
+        removeUpcoming(at)
+        lineUp(listOf(item), first = true)
+    }
+
+    fun clearUpcoming() = _state.update { it.copy(queue = emptyList(), rest = emptyList()) }
+
+    private fun <T> List<T>.without(at: Int) = filterIndexed { i, _ -> i != at }
+
+    // ── Choices ─────────────────────────────────────────────────────────────
+
+    fun setStereo(new: Stereo) {
+        stereo = new
+        _state.update { it.copy(stereo = new) }
+    }
+
+    /** Has the server fetch [found], waits for it to arrive, then switches to it. Throws [PlexException] with the reason if it can't. */
+    suspend fun addSubtitle(found: Stream) {
+        val api = api ?: return
+        val item = _state.value.item ?: return
+        val plan = _state.value.plan ?: return
+        api.addSubtitle(item.ratingKey, found.key ?: return)
+        val before = plan.part.subtitles.map { it.id }.toSet()
+        repeat(12) {
+            delay(1_000)
+            val fresh = api.item(item.ratingKey)
+            val new = fresh.media.flatMap { it.parts }.firstOrNull { it.id == plan.part.id }?.subtitles?.firstOrNull { it.id !in before }
+            if (new != null) {
+                // The viewer may have moved on to something else while the server was busy.
+                if (_state.value.item?.ratingKey != item.ratingKey) return
+                _state.update { it.copy(item = fresh) }
+                choices = choices.copy(mediaId = plan.media.id, audioId = plan.audio?.id, subtitleId = new.id)
+                scope.launch { orNull { api.selectStreams(plan.part.id, plan.audio?.id, new.id) } }
+                start(fresh, _position.value)
+                return
+            }
+        }
+        throw PlexException("Your server didn't add those subtitles. Try another one.")
     }
 
     fun skipMarker() {
@@ -397,6 +479,10 @@ class PlayerController(
             while (isActive) {
                 delay(TICK_MS)
                 if (exo.playbackState == Player.STATE_IDLE) continue
+                if (exo.playbackState == Player.STATE_BUFFERING) {
+                    stalledFor += TICK_MS
+                    if (stalledFor >= STALL_MS) { onStalled(); continue }
+                } else stalledFor = 0
                 val now = exo.currentPosition
                 _position.value = now
                 updateMarker(now)
@@ -407,6 +493,24 @@ class PlayerController(
                     report(if (exo.isPlaying) "playing" else "paused")
                 }
             }
+        }
+    }
+
+    /** Waiting forever looks like a crash, so try the other way of playing and then say what happened. */
+    private fun onStalled() {
+        stalledFor = 0
+        Log.w(TAG, "stalled as ${_state.value.plan?.delivery}, buffered ${exo.totalBufferedDuration} ms")
+        fallBack("Your server took too long to send this video")
+    }
+
+    private fun fallBack(message: String) {
+        val item = _state.value.item ?: return
+        if (_state.value.plan?.delivery != Delivery.CONVERT_ALL) {
+            choices = choices.copy(forceConvert = true)
+            start(item, _position.value)
+        } else {
+            exo.stop()
+            _state.update { it.copy(buffering = false, error = message) }
         }
     }
 
@@ -439,6 +543,7 @@ class PlayerController(
 
     private inner class Listener : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            Log.i(TAG, "playing=$isPlaying at ${exo.currentPosition / 1000}s")
             _state.update { it.copy(playing = isPlaying) }
             if (_state.value.active && exo.playbackState == Player.STATE_READY) report(if (isPlaying) "playing" else "paused")
         }
@@ -450,7 +555,15 @@ class PlayerController(
                     durationMs = exo.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 } ?: it.durationMs,
                 )
             }
-            if (playbackState == Player.STATE_ENDED) onEnded()
+            when (playbackState) {
+                Player.STATE_READY -> expectLoading = false
+                Player.STATE_BUFFERING -> if (!expectLoading) {
+                    interruptions++
+                    Log.i(TAG, "interrupted $interruptions times")
+                    if (interruptions >= 2 && _state.value.plan?.burnSubtitle == true) _state.update { it.copy(subtitlesTooSlow = true) }
+                }
+                Player.STATE_ENDED -> onEnded()
+            }
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -464,13 +577,8 @@ class PlayerController(
         override fun onCues(cueGroup: CueGroup) { _cues.value = cueGroup.cues }
 
         override fun onPlayerError(error: PlaybackException) {
-            val item = _state.value.item ?: return
-            if (_state.value.plan?.delivery != Delivery.CONVERT_ALL) {
-                choices = choices.copy(forceConvert = true)
-                start(item, _position.value)
-            } else {
-                _state.update { it.copy(buffering = false, error = "Playback stopped: ${describe(error)}") }
-            }
+            Log.w(TAG, "failed as ${_state.value.plan?.delivery}: ${error.errorCodeName}, ${error.cause?.javaClass?.simpleName}")
+            fallBack("Playback stopped: ${describe(error)}")
         }
     }
 
@@ -478,7 +586,7 @@ class PlayerController(
         val s = _state.value
         when {
             s.sleepAt == SleepTimer.EndOfVideo -> _state.update { it.copy(sleepAt = null) }
-            s.nextUp != null && prefs.settings.value.autoPlayNext -> playNext()
+            s.upcoming.isNotEmpty() || s.following != null && prefs.settings.value.autoPlayNext -> playNext()
             else -> stop()
         }
     }
@@ -494,7 +602,9 @@ class PlayerController(
         private val MOVIE = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         const val SEEK_BACK_MS = 10_000L
         const val SEEK_FORWARD_MS = 30_000L
+        private const val TAG = "PlexQuest"
         private const val TICK_MS = 250L
+        private const val STALL_MS = 30_000L
         private const val REPORT_MS = 10_000L
         private const val SIDECAR = "sidecar:"
     }

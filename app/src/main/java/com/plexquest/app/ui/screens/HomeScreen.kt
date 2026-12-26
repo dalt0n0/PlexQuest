@@ -44,6 +44,7 @@ fun HomeScreen() {
                         )
                     }
                     SecondaryButton("Details", { graph.navigator.openItem(lead) })
+                    RoundButton(Icons.Rounded.MoreVert, "More actions", { graph.navigator.showMenu(lead) })
                 }
             }
             hubs.forEachIndexed { i, hub ->

@@ -2,6 +2,11 @@ package com.plexquest.app.plex
 
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl
@@ -22,6 +27,7 @@ data class LibraryQuery(
     val sort: SortOrder = SortOrder.ADDED,
     val unwatchedOnly: Boolean = false,
     val genre: String? = null,
+    val studio: String? = null,
 )
 
 data class Page(val items: List<PlexItem>, val total: Int)
@@ -61,7 +67,7 @@ class PlexApi(private val http: PlexHttp, val server: PlexServer) {
             if (watching.isNotEmpty()) add(Hub(title = "Continue watching", hubIdentifier = "continue", metadata = watching))
             hubs.forEach { hub ->
                 val duplicatesWatching = watching.isNotEmpty() &&
-                    ("continueWatching" in hub.hubIdentifier || "ondeck" in hub.hubIdentifier.lowercase())
+                    hub.hubIdentifier.lowercase().let { "continue" in it || "ondeck" in it }
                 val video = hub.metadata.filter { it.type in VIDEO_TYPES }
                 if (!duplicatesWatching && video.isNotEmpty()) add(hub.copy(metadata = video))
             }
@@ -79,6 +85,7 @@ class PlexApi(private val http: PlexHttp, val server: PlexServer) {
             "sort" to query.sort.query,
             "unwatched" to if (query.unwatchedOnly) 1 else null,
             "genre" to query.genre,
+            "studio" to query.studio,
             "X-Plex-Container-Start" to start,
             "X-Plex-Container-Size" to size,
         )
@@ -88,8 +95,21 @@ class PlexApi(private val http: PlexHttp, val server: PlexServer) {
     /** How many titles start with each letter, for jumping around a library sorted by title. */
     suspend fun letters(sectionId: String, query: LibraryQuery): List<Directory> = get(
         "library/sections/$sectionId/firstCharacter",
-        "unwatched" to if (query.unwatchedOnly) 1 else null, "genre" to query.genre,
+        "unwatched" to if (query.unwatchedOnly) 1 else null, "genre" to query.genre, "studio" to query.studio,
     ).directories
+
+    /** Asks every video library at once. Guest roles and directors are credited on episodes, not on the show. */
+    suspend fun credits(personId: String, field: String = "actor"): Credits = coroutineScope {
+        val sections = libraries()
+        suspend fun find(section: Directory, type: Int) =
+            get("library/sections/${section.key}/all", "type" to type, field to personId, "sort" to "originallyAvailableAt:desc").metadata
+        val films = sections.filter { it.type == "movie" }.map { async { find(it, 1) } }
+        val shows = sections.filter { it.type == "show" }.map { async { if (field == "actor") find(it, 2) else orNull { find(it, 2) }.orEmpty() } }
+        val episodes = sections.filter { it.type == "show" }.map { async { orNull { find(it, 4) }.orEmpty() } }
+        val regular = shows.awaitAll().flatten()
+        val known = regular.map { it.ratingKey }.toSet()
+        Credits(films.awaitAll().flatten(), regular, episodes.awaitAll().flatten().filter { it.grandparentRatingKey !in known })
+    }
 
     suspend fun genres(sectionId: String): List<Directory> = get("library/sections/$sectionId/genre").directories
     suspend fun collections(sectionId: String): List<PlexItem> = get("library/sections/$sectionId/collections").metadata
@@ -119,6 +139,42 @@ class PlexApi(private val http: PlexHttp, val server: PlexServer) {
         val all = get("library/metadata/$show/allLeaves").metadata
         val at = all.indexOfFirst { it.ratingKey == episode.ratingKey }
         return if (at < 0) null else all.getOrNull(at + 1)
+    }
+
+    /** What pressing Play on [item] should play: itself, the episode a show is up to, or a list in order. */
+    suspend fun playable(item: PlexItem): List<PlexItem> = when (item.type) {
+        "show" -> item(item.ratingKey).onDeck?.metadata.orEmpty().ifEmpty {
+            val all = get("library/metadata/${item.ratingKey}/allLeaves").metadata
+            listOfNotNull(all.firstOrNull { (it.parentIndex ?: 0) > 0 } ?: all.firstOrNull())
+        }.take(1)
+        "season" -> children(item.ratingKey).let { all -> all.filter { !it.isWatched }.ifEmpty { all } }
+        "collection", "playlist" -> listItems(item).filter { it.isPlayable }
+        else -> listOf(item)
+    }
+
+    /** The same titles as they exist in this server's libraries. */
+    suspend fun findHere(wanted: List<PlexItem>): List<Wanted> = coroutineScope {
+        val lane = Semaphore(6)
+        wanted.map { w ->
+            async {
+                lane.withPermit {
+                    Wanted(w, get("library/all", "type" to if (w.type == "show") 2 else 1, "guid" to w.guid).metadata.firstOrNull { w.guid != null && it.guid == w.guid })
+                }
+            }
+        }.awaitAll()
+    }
+
+    suspend fun removeFromContinueWatching(ratingKey: String) {
+        http.text(Request.Builder().url(url("actions/removeFromContinueWatching", "ratingKey" to ratingKey)).put(ByteArray(0).toRequestBody()).build())
+        forgetAll()
+    }
+
+    suspend fun findSubtitles(ratingKey: String, language: String): List<Stream> =
+        get("library/metadata/$ratingKey/subtitles", "language" to language, "hearingImpaired" to 0, "forced" to 0).streams.filter { it.key != null }
+
+    /** Returns before the file has arrived; it turns up on the item a few seconds later. */
+    suspend fun addSubtitle(ratingKey: String, key: String) {
+        http.text(Request.Builder().url(url("library/metadata/$ratingKey/subtitles", "key" to key)).put(ByteArray(0).toRequestBody()).build())
     }
 
     suspend fun setWatched(ratingKey: String, watched: Boolean) {

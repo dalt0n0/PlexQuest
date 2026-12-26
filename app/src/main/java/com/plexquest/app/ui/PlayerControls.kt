@@ -35,8 +35,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.layout
 import coil.compose.AsyncImage
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-enum class Tray(val label: String) { TRACKS("Sound and subtitles"), CHAPTERS("Chapters"), MORE("More") }
+enum class Tray(val label: String) { TRACKS("Sound and subtitles"), CHAPTERS("Chapters"), QUEUE("Up Next"), MORE("More") }
+
+/** Room for a button per tray. Smaller windows share one button and switch trays with tabs. */
+private val WindowSize.spacious get() = width >= 1000.dp && !short
 
 /**
  * The remote control. Sits at the bottom of its space with an optional tray above it, so opening a
@@ -69,7 +73,7 @@ fun PlayerControls(modifier: Modifier = Modifier, startTray: Tray? = null) {
                     error != null -> ErrorCard(error, player::retry, player::stop)
                     open != null -> Column(Modifier.weight(1f, fill = false).widthIn(max = 860.dp).fillMaxWidth().clip(Shape.Sheet).background(Tone.Velvet)) {
                         // Small windows have one button for every tray, so the choice moves in here.
-                        if (window.narrow || window.short) TrayTabs(open, state, { tray = it }) { tray = null }
+                        if (!window.spacious) TrayTabs(open, state, { tray = it }) { tray = null }
                         TrayContent(open, state)
                     }
                     else -> Prompt(state)
@@ -194,11 +198,16 @@ private fun Transport(state: PlayerState, tray: Tray?, onTray: (Tray) -> Unit) {
     val window = LocalWindow.current
     val roomy = window.width >= 760.dp
     val tiny = window.width < 400.dp
+    val fill = graph.prefs.settings.collectAsState().value.fillWindow
     val main = if (roomy && !window.short) 76.dp else 60.dp
     Box(Modifier.fillMaxWidth()) {
         Row(Modifier.align(Alignment.CenterStart), Arrangement.spacedBy(8.dp)) {
             RoundButton(Icons.Rounded.KeyboardArrowDown, "Browse while this plays", { graph.hud.dock(true) }, filled = false)
             if (roomy) RoundButton(Icons.Rounded.Close, "Stop", player::stop, filled = false)
+            if (roomy) RoundButton(
+                Icons.Rounded.AspectRatio, if (fill) "Show the whole picture" else "Fill the window",
+                { graph.prefs.update { it.copy(fillWindow = !fill) } }, active = fill, filled = false,
+            )
         }
         Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(if (roomy) 14.dp else 8.dp), Alignment.CenterVertically) {
             if (!tiny) RoundButton(Icons.Rounded.Replay10, "Back 10 seconds", { player.seekBy(-PlayerController.SEEK_BACK_MS) })
@@ -208,9 +217,10 @@ private fun Transport(state: PlayerState, tray: Tray?, onTray: (Tray) -> Unit) {
         }
         Row(Modifier.align(Alignment.CenterEnd), Arrangement.spacedBy(8.dp)) {
             fun open(t: Tray) = { onTray(t) }
-            if (roomy && !window.short) {
+            if (window.spacious) {
                 if (state.chapters.size > 1) RoundButton(Icons.Rounded.Bookmarks, "Chapters", open(Tray.CHAPTERS), active = tray == Tray.CHAPTERS, filled = false)
                 RoundButton(Icons.Rounded.Subtitles, "Sound and subtitles", open(Tray.TRACKS), active = tray == Tray.TRACKS, filled = false)
+                RoundButton(Icons.AutoMirrored.Rounded.QueueMusic, "Up Next", open(Tray.QUEUE), active = tray == Tray.QUEUE, filled = false)
                 RoundButton(Icons.Rounded.Tune, "Volume, speed, sleep timer and quality", open(Tray.MORE), active = tray == Tray.MORE, filled = false)
             } else RoundButton(Icons.Rounded.Tune, "Options", { onTray(tray ?: Tray.TRACKS) }, active = tray != null, filled = false)
         }
@@ -249,6 +259,12 @@ fun DockedPlayer(state: PlayerState, pictureWidth: androidx.compose.ui.unit.Dp, 
 @Composable
 fun Prompt(state: PlayerState) {
     val player = LocalGraph.current.player
+    if (state.subtitlesTooSlow) {
+        // Offered, not imposed: some viewers would rather wait than lose the subtitles.
+        return Row(Modifier.widthIn(max = 1040.dp).fillMaxWidth(), Arrangement.End) {
+            PrimaryButton("Turn off subtitles to stop the pauses", { player.chooseSubtitle(null) }, icon = Icons.Rounded.Subtitles)
+        }
+    }
     val marker = state.marker ?: return
     val next = state.nextUp
     val text = when {
@@ -273,6 +289,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, onStop: () -> Unit) 
 private fun TrayContent(tray: Tray, state: PlayerState) = when (tray) {
     Tray.TRACKS -> TracksTray(state)
     Tray.CHAPTERS -> ChaptersTray(state)
+    Tray.QUEUE -> QueueTray(state)
     Tray.MORE -> MoreTray(state)
 }
 
@@ -281,6 +298,8 @@ private fun TracksTray(state: PlayerState) {
     val graph = LocalGraph.current
     val settings by graph.prefs.settings.collectAsState()
     val plan = state.plan ?: return
+    var finding by remember(state.item?.ratingKey) { mutableStateOf(false) }
+    if (finding) return SubtitleFinder(state) { finding = false }
     val sound: LazyListScope.() -> Unit = {
         item { TrayTitle("Sound") }
         items(plan.part.audio, key = { "a" + it.id }) { a -> MenuRow(a.label, { graph.player.chooseAudio(a) }, note = a.title, selected = a.id == plan.audio?.id) }
@@ -289,6 +308,7 @@ private fun TracksTray(state: PlayerState) {
         item { TrayTitle("Subtitles") }
         item { MenuRow("Off", { graph.player.chooseSubtitle(null) }, selected = plan.subtitle == null) }
         items(plan.part.subtitles, key = { "s" + it.id }) { t -> MenuRow(t.label, { graph.player.chooseSubtitle(t) }, note = t.title, selected = t.id == plan.subtitle?.id) }
+        item { MenuRow("Find more subtitles", { finding = true }, trailing = { Icon(Icons.Rounded.Search, null) }) }
         if (plan.subtitle != null && !plan.burnSubtitle) item {
             Stepper("Size", "${(settings.subtitleScale * 100).roundToInt()}%", settings.subtitleScale, .6f..2f, .1f, Modifier.padding(16.dp)) { v -> graph.prefs.update { it.copy(subtitleScale = v) } }
         }
@@ -302,6 +322,77 @@ private fun TracksTray(state: PlayerState) {
 
 @Composable
 private fun TrayTitle(text: String) = Text(text, Modifier.padding(16.dp, 6.dp), color = Tone.Muted, style = MaterialTheme.typography.titleMedium)
+
+/** Searches the subtitle sites the Plex server knows about. */
+@Composable
+private fun SubtitleFinder(state: PlayerState, onDone: () -> Unit) {
+    val graph = LocalGraph.current
+    val item = state.item ?: return
+    val settings by graph.prefs.settings.collectAsState()
+    val own = remember { java.util.Locale.getDefault().language }
+    val language = settings.subtitleLanguage ?: own
+    var adding by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to sound and subtitles", onDone, size = 48.dp)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items((listOf(language, own) + LANGUAGES).distinct()) { l ->
+                    Choice(java.util.Locale.forLanguageTag(l).displayLanguage, l == language, { graph.prefs.update { it.copy(subtitleLanguage = l) } })
+                }
+            }
+        }
+        key(language) {
+            load("subtitles/${item.ratingKey}/$language") { findSubtitles(item.ratingKey, language) }.Show(Modifier.fillMaxWidth().height(160.dp)) { found ->
+                if (found.isEmpty()) Notice("No subtitles found", "Try another language.", Modifier.fillMaxWidth())
+                else LazyColumn {
+                    items(found) { s ->
+                        MenuRow(
+                            s.title ?: s.label,
+                            {
+                                if (adding == null) {
+                                    adding = s.key
+                                    scope.launch {
+                                        try { graph.player.addSubtitle(s); onDone() } catch (e: PlexException) { graph.hud.say(e.message.orEmpty()) }
+                                        adding = null
+                                    }
+                                }
+                            },
+                            note = listOfNotNull(s.providerTitle, "For the deaf and hard of hearing".takeIf { s.hearingImpaired }, "Foreign parts only".takeIf { s.forced }).joinToString(", ").ifEmpty { null },
+                            trailing = { if (adding == s.key) CircularProgressIndicator(Modifier.size(24.dp), Tone.Amber, 3.dp) else Icon(Icons.Rounded.Add, null) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val LANGUAGES = listOf("en", "es", "fr", "de", "it", "pt", "nl", "sv", "da", "nb", "fi", "pl", "cs", "tr", "ru", "uk", "el", "he", "ar", "hi", "zh", "ja", "ko")
+
+@Composable
+private fun QueueTray(state: PlayerState) {
+    val player = LocalGraph.current.player
+    if (state.upcoming.isEmpty()) return Notice(
+        state.following?.let { "Next: ${it.episodeCode ?: it.title}" } ?: "Nothing lined up",
+        "Point at any title while you browse and choose Add to Up Next.", Modifier.fillMaxWidth(),
+    )
+    LazyColumn(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+        items(state.upcoming.size) { i ->
+            val item = state.upcoming[i]
+            MenuRow(
+                item.displayTitle, { player.playUpcoming(i) }, note = listOfNotNull(item.episodeCode?.let { "$it, ${item.title}" }, item.duration?.let(::shortTime)).joinToString(", "),
+                trailing = {
+                    Row {
+                        if (i > 0) RoundButton(Icons.Rounded.VerticalAlignTop, "Play ${item.displayTitle} next", { player.moveToFront(i) }, size = 48.dp, filled = false)
+                        RoundButton(Icons.Rounded.Close, "Remove ${item.displayTitle}", { player.removeUpcoming(i) }, size = 48.dp, filled = false)
+                    }
+                },
+            )
+        }
+        if (state.upcoming.size > 1) item { MenuRow("Clear all", player::clearUpcoming) }
+    }
+}
 
 @Composable
 private fun ChaptersTray(state: PlayerState) {
@@ -342,6 +433,8 @@ private fun MoreTray(state: PlayerState) {
             graph.prefs.update { if (local) it.copy(quality = q) else it.copy(remoteQuality = q) }
             player.replan()
         }
+        Options("Picture", listOf(false, true), s.fillWindow, { if (it) "Fill the window" else "Whole picture" }) { on -> graph.prefs.update { it.copy(fillWindow = on) } }
+        Options("3D file", Stereo.entries, state.stereo, { it.label }, "Shows one eye's picture instead of both", player::setStereo)
         val versions = state.item?.media.orEmpty()
         if (versions.size > 1) Options("Version", versions, versions.firstOrNull { it.id == state.plan?.media?.id }, { m -> m?.title ?: m?.resolutionLabel.orEmpty() }) { m -> m?.let { player.chooseVersion(it.id) } }
         state.plan?.let { Text(listOfNotNull(it.summary, it.reason).joinToString(". "), color = Tone.Muted, style = MaterialTheme.typography.bodyMedium) }

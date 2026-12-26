@@ -43,8 +43,29 @@ class PlaybackPlannerTest {
 
     @Test fun `switching to a playable track goes back to direct play`() {
         val m = media(audio = listOf(Stream("a1", Stream.AUDIO, "truehd", selected = true), Stream("a2", Stream.AUDIO, "aac")))
-        assertEquals(Delivery.CONVERT_AUDIO, plan(m).delivery)
+        assertEquals(Delivery.CONVERT_AUDIO, plan(m) { copy(audioId = "a1") }.delivery)
         assertEquals(Delivery.DIRECT, plan(m) { copy(audioId = "a2") }.delivery)
+    }
+
+    @Test fun `picks a playable copy of the same track over converting`() {
+        fun audio(id: String, codec: String, lang: String, title: String? = null, ch: Int = 6) =
+            Stream(id, Stream.AUDIO, codec, languageCode = lang, title = title, channels = ch, selected = codec == "truehd")
+        val main = audio("1", "truehd", "eng", ch = 8)
+        val p = plan(media(audio = listOf(main, audio("2", "aac", "eng", "Director's commentary"), audio("3", "aac", "fra"), audio("4", "aac", "eng", ch = 2), audio("5", "opus", "eng"))))
+        assertEquals(Delivery.DIRECT, p.delivery)
+        assertEquals("5", p.audio!!.id)
+        val onlyExtras = plan(media(audio = listOf(main, audio("2", "aac", "eng", "Commentary"), audio("3", "aac", "fra"))))
+        assertEquals("1", onlyExtras.audio!!.id)
+        assertEquals(Delivery.CONVERT_AUDIO, onlyExtras.delivery)
+    }
+
+    @Test fun `uses text subtitles instead of burning in the same language`() {
+        val pgs = Stream("s1", Stream.SUBTITLE, "pgs", languageCode = "eng", selected = true)
+        val srt = Stream("s2", Stream.SUBTITLE, "srt", languageCode = "eng", key = "/s2")
+        val m = media(audio = listOf(Stream("a", 2, "truehd")), subs = listOf(pgs, srt))
+        assertEquals("s2", plan(m).subtitle!!.id)
+        assertEquals(Delivery.CONVERT_AUDIO, plan(m).delivery)
+        assertTrue(plan(m) { copy(subtitleId = "s1") }.burnSubtitle)
     }
 
     @Test fun `ten bit h264 is converted`() =

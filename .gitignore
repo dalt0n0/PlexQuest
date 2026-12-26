@@ -22,3 +22,7 @@ __pycache__/
 *.jks
 keystore.properties
 google-services.json
+
+# Built by scripts/build-audio-decoders.sh
+/app/libs/
+/app/src/main/assets/licenses/
