@@ -1,18 +1,5 @@
--keepattributes Signature
--keepattributes *Annotation*
-
-# Retrofit
--keepclassmembers,allowshrinking,allowobfuscation interface * {
-    @retrofit2.http.* <methods>;
-}
-
-# OkHttp
--dontwarn okhttp3.**
--dontwarn okio.**
-
-# Gson
--keepclassmembers class * {
-    @com.google.gson.annotations.SerializedName <fields>;
-}
--keep class com.plexquest.app.data.models.** { *; }
--keep class com.plexquest.app.data.api.** { *; }
+# kotlinx.serialization, OkHttp, Coil, Media3 and Compose all ship their own rules.
+# OkHttp probes for these optional TLS providers, which PlexQuest does not include.
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

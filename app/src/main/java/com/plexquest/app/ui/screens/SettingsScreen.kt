@@ -1,347 +1,82 @@
 package com.plexquest.app.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.plexquest.app.data.models.PlexServer
-import com.plexquest.app.viewmodel.SettingsViewModel
+import com.plexquest.app.data.*
+import com.plexquest.app.plex.*
+import com.plexquest.app.ui.*
+import kotlinx.coroutines.launch
+import com.plexquest.app.BuildConfig
 
-// Quality options shown in the picker
-private data class QualityOption(val label: String, val kbps: Int)
-private val QUALITY_OPTIONS = listOf(
-    QualityOption("Original (Direct Play)", Int.MAX_VALUE),
-    QualityOption("40 Mbps  (4K / Best)", 40_000),
-    QualityOption("20 Mbps  (1080p High)", 20_000),
-    QualityOption("8 Mbps   (1080p)", 8_000),
-    QualityOption("4 Mbps   (720p)", 4_000),
-    QualityOption("2 Mbps   (480p)", 2_000),
-    QualityOption("1 Mbps   (360p)", 1_000),
-)
-
-private val AUDIO_LANG_OPTIONS = listOf(
-    "" to "Auto (server default)",
-    "en" to "English",
-    "es" to "Spanish",
-    "fr" to "French",
-    "de" to "German",
-    "ja" to "Japanese",
-    "ko" to "Korean",
-    "zh" to "Chinese",
-    "pt" to "Portuguese",
-    "it" to "Italian",
-)
-
-private val SUBTITLE_LANG_OPTIONS = listOf(
-    "" to "Off",
-    "en" to "English",
-    "es" to "Spanish",
-    "fr" to "French",
-    "de" to "German",
-    "ja" to "Japanese",
-    "ko" to "Korean",
-    "zh" to "Chinese",
-    "pt" to "Portuguese",
-    "it" to "Italian",
-)
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    onBack: () -> Unit,
-    onLoggedOut: () -> Unit,
-    vm: SettingsViewModel = hiltViewModel(),
-) {
-    val state by vm.state.collectAsState()
-    var showLogoutDialog by remember { mutableStateOf(false) }
-    var showQualityDialog by remember { mutableStateOf(false) }
-    var showAudioLangDialog by remember { mutableStateOf(false) }
-    var showSubtitleLangDialog by remember { mutableStateOf(false) }
-
-    // ── Dialogs ──────────────────────────────────────────────────────────────
-
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Sign out?") },
-            text = { Text("You'll need to sign in again and re-select a server.") },
-            confirmButton = {
-                Button(
-                    onClick = { vm.logout(onLoggedOut) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text("Sign out") }
-            },
-            dismissButton = { TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") } },
-        )
-    }
-
-    if (showQualityDialog) {
-        SimplePickerDialog(
-            title = "Video Quality",
-            options = QUALITY_OPTIONS.map { it.label to (it.kbps == state.videoQualityKbps) },
-            onSelect = { idx ->
-                vm.setVideoQuality(QUALITY_OPTIONS[idx].kbps)
-                vm.setDirectPlay(QUALITY_OPTIONS[idx].kbps == Int.MAX_VALUE)
-                showQualityDialog = false
-            },
-            onDismiss = { showQualityDialog = false },
-        )
-    }
-
-    if (showAudioLangDialog) {
-        SimplePickerDialog(
-            title = "Default Audio Language",
-            options = AUDIO_LANG_OPTIONS.map { it.second to (it.first == state.preferredAudioLang) },
-            onSelect = { idx ->
-                vm.setPreferredAudioLang(AUDIO_LANG_OPTIONS[idx].first)
-                showAudioLangDialog = false
-            },
-            onDismiss = { showAudioLangDialog = false },
-        )
-    }
-
-    if (showSubtitleLangDialog) {
-        SimplePickerDialog(
-            title = "Default Subtitles",
-            options = SUBTITLE_LANG_OPTIONS.map { it.second to (it.first == state.preferredSubtitleLang) },
-            onSelect = { idx ->
-                vm.setPreferredSubtitleLang(SUBTITLE_LANG_OPTIONS[idx].first)
-                showSubtitleLangDialog = false
-            },
-            onDismiss = { showSubtitleLangDialog = false },
-        )
-    }
-
-    // ── Layout ───────────────────────────────────────────────────────────────
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
+fun SettingsScreen(session: Session.Ready) {
+    val graph = LocalGraph.current
+    val s by graph.prefs.settings.collectAsState()
+    val set = graph.prefs::update
+    LaunchedEffect(Unit) { graph.navigator.setMood(null) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = LocalWindow.current.inset, vertical = 28.dp).widthIn(max = 860.dp),
+        Arrangement.spacedBy(28.dp),
+    ) {
+        Text("Settings", style = if (LocalWindow.current.narrow) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium)
+        Group("While you do other things") {
+            Toggle("Keep playing when the window is hidden", "Sound carries on when you minimise PlexQuest or open a full-screen app", s.playWhenHidden) { on -> set { it.copy(playWhenHidden = on) } }
+            Toggle("Play over other apps", "Turn this off to pause whenever another app plays sound", s.shareSound) { on -> set { it.copy(shareSound = on) } }
+            Stepper("Volume in PlexQuest", "${(s.volume * 100).toInt()}%", s.volume, 0f..1f, .1f) { v -> set { it.copy(volume = v) } }
         }
-    ) { padding ->
-        LazyColumn(
-            Modifier
-                .fillMaxSize()
-                .padding(padding),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
-
-            // ── Account ──────────────────────────────────────────────────────
-            item { SectionHeader("Account") }
-            item {
-                ListItem(
-                    headlineContent = { Text(state.username) },
-                    supportingContent = { Text("Signed in to Plex") },
-                    leadingContent = {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    state.username.take(1).uppercase(),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                            }
-                        }
-                    },
-                    trailingContent = {
-                        TextButton(
-                            onClick = { showLogoutDialog = true },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sign out")
-                        }
-                    },
-                )
-                HorizontalDivider()
-            }
-
-            // ── Servers ──────────────────────────────────────────────────────
-            if (state.servers.isNotEmpty()) {
-                item { SectionHeader("Servers") }
-                items(state.servers) { server ->
-                    ServerRow(
-                        server = server,
-                        isActive = server.machineIdentifier == state.activeServerId,
-                        onSelect = { vm.switchServer(server) },
-                    )
-                }
-                item { HorizontalDivider(modifier = Modifier.padding(top = 4.dp)) }
-            }
-
-            // ── Playback ─────────────────────────────────────────────────────
-            item { SectionHeader("Playback") }
-
-            item {
-                ListItem(
-                    headlineContent = { Text("Video Quality") },
-                    supportingContent = {
-                        val label = QUALITY_OPTIONS.firstOrNull { it.kbps == state.videoQualityKbps }?.label
-                            ?: "8 Mbps (1080p)"
-                        Text(label)
-                    },
-                    leadingContent = { Icon(Icons.Filled.HighQuality, null) },
-                    trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-                    modifier = Modifier.clickable { showQualityDialog = true },
-                )
-                HorizontalDivider()
-            }
-
-            item {
-                ListItem(
-                    headlineContent = { Text("Direct Play") },
-                    supportingContent = { Text("Stream original file without re-encoding") },
-                    leadingContent = { Icon(Icons.Filled.PlayCircle, null) },
-                    trailingContent = {
-                        Switch(
-                            checked = state.directPlayEnabled,
-                            onCheckedChange = { vm.setDirectPlay(it) },
-                        )
-                    },
-                    modifier = Modifier.clickable { vm.setDirectPlay(!state.directPlayEnabled) },
-                )
-                HorizontalDivider()
-            }
-
-            item {
-                ListItem(
-                    headlineContent = { Text("Auto-Play Next Episode") },
-                    supportingContent = { Text("Automatically start the next episode when done") },
-                    leadingContent = { Icon(Icons.Filled.SkipNext, null) },
-                    trailingContent = {
-                        Switch(
-                            checked = state.autoPlayNext,
-                            onCheckedChange = { vm.setAutoPlayNext(it) },
-                        )
-                    },
-                    modifier = Modifier.clickable { vm.setAutoPlayNext(!state.autoPlayNext) },
-                )
-                HorizontalDivider()
-            }
-
-            // ── Audio & Subtitles ─────────────────────────────────────────────
-            item { SectionHeader("Audio & Subtitles") }
-
-            item {
-                val audioLabel = AUDIO_LANG_OPTIONS.firstOrNull { it.first == state.preferredAudioLang }?.second
-                    ?: "Auto"
-                ListItem(
-                    headlineContent = { Text("Default Audio Language") },
-                    supportingContent = { Text(audioLabel) },
-                    leadingContent = { Icon(Icons.Filled.Audiotrack, null) },
-                    trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-                    modifier = Modifier.clickable { showAudioLangDialog = true },
-                )
-                HorizontalDivider()
-            }
-
-            item {
-                val subLabel = SUBTITLE_LANG_OPTIONS.firstOrNull { it.first == state.preferredSubtitleLang }?.second
-                    ?: "Off"
-                ListItem(
-                    headlineContent = { Text("Default Subtitles") },
-                    supportingContent = { Text(subLabel) },
-                    leadingContent = { Icon(Icons.Filled.Subtitles, null) },
-                    trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-                    modifier = Modifier.clickable { showSubtitleLangDialog = true },
-                )
-                HorizontalDivider()
-            }
-
-            // ── About ─────────────────────────────────────────────────────────
-            item { SectionHeader("About") }
-            item {
-                ListItem(
-                    headlineContent = { Text("PlexQuest") },
-                    supportingContent = { Text("v0.1.0  ·  Open source Plex client for Meta Quest") },
-                    leadingContent = { Icon(Icons.Filled.Info, null) },
-                )
-                HorizontalDivider()
-            }
-
-            item { Spacer(Modifier.height(32.dp)) }
+        Group("Picture and sound") {
+            Options("Quality at home", Quality.entries, s.quality, { it.label }) { q -> set { it.copy(quality = q) } }
+            Options("Quality away from home", Quality.entries, s.remoteQuality, { it.label }) { q -> set { it.copy(remoteQuality = q) } }
+            Toggle("Convert HDR to standard colour", "Turn this on if HDR films look washed out", s.convertHdr) { on -> set { it.copy(convertHdr = on) } }
         }
+        Group("While you watch") {
+            Toggle("Play the next episode automatically", null, s.autoPlayNext) { on -> set { it.copy(autoPlayNext = on) } }
+            Options("Intros and credits", SkipMode.entries, s.skipIntros, { it.label }) { m -> set { it.copy(skipIntros = m) } }
+            Stepper("Subtitle size", "${(s.subtitleScale * 100).toInt()}%", s.subtitleScale, .6f..2f, .1f) { v -> set { it.copy(subtitleScale = v) } }
+        }
+        Group("Account") {
+            Fact("Watching as", session.userName ?: "Plex viewer")
+            Fact("Server", session.api.server.name + when (session.api.server.kind) {
+                ConnectionKind.LOCAL -> ", on your network"
+                ConnectionKind.REMOTE -> ", over the internet"
+                ConnectionKind.RELAY -> ", through Plex Relay (limited to 2 Mbps)"
+            })
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                fun leave(action: () -> Unit) { graph.navigator.reset(); action() }
+                SecondaryButton("Change viewer", { leave(graph.session::switchUser) })
+                SecondaryButton("Change server", { leave(graph.session::switchServer) })
+                SecondaryButton("Sign out", { leave(graph.session::signOut) })
+            }
+        }
+        Text("PlexQuest ${BuildConfig.VERSION_NAME}. Not made by or connected with Plex.", color = Tone.Muted, style = MaterialTheme.typography.labelMedium)
     }
 }
 
-// ── Reusable composables ──────────────────────────────────────────────────────
-
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-    )
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    SectionTitle(title)
+    content()
 }
 
 @Composable
-private fun ServerRow(server: PlexServer, isActive: Boolean, onSelect: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(server.name) },
-        supportingContent = { Text("${server.address}:${server.port}  ${if (server.local) "· LAN" else "· Remote"}") },
-        leadingContent = { Icon(Icons.Filled.Computer, null) },
-        trailingContent = {
-            if (isActive) {
-                Icon(Icons.Filled.CheckCircle, "Active", tint = MaterialTheme.colorScheme.primary)
-            } else {
-                TextButton(onClick = onSelect) { Text("Use") }
-            }
-        },
-    )
-    HorizontalDivider()
-}
-
-@Composable
-private fun SimplePickerDialog(
-    title: String,
-    options: List<Pair<String, Boolean>>,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                options.forEachIndexed { idx, (label, selected) ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(idx) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = selected, onClick = { onSelect(idx) })
-                        Spacer(Modifier.width(8.dp))
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+private fun Fact(name: String, value: String) = Row {
+    Text(name, Modifier.width(180.dp), color = Tone.Muted, style = MaterialTheme.typography.bodyLarge)
+    Text(value, style = MaterialTheme.typography.bodyLarge)
 }

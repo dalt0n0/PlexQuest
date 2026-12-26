@@ -1,73 +1,209 @@
 package com.plexquest.app.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import com.plexquest.app.ui.components.MediaCard
-import com.plexquest.app.viewmodel.LibraryViewModel
+import com.plexquest.app.data.*
+import com.plexquest.app.plex.*
+import com.plexquest.app.ui.*
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val Grid = GridCells.Adaptive(132.dp)
+private val GridPadding @Composable get() = PaddingValues(start = LocalWindow.current.inset, end = LocalWindow.current.inset, top = 8.dp, bottom = 36.dp)
+
 @Composable
-fun LibraryScreen(
-    sectionId: String,
-    title: String,
-    onMediaClick: (ratingKey: String) -> Unit,
-    onBack: () -> Unit,
-    vm: LibraryViewModel = hiltViewModel(),
-) {
-    LaunchedEffect(sectionId) { vm.load(sectionId) }
+fun LibraryScreen(route: Route.Library) {
+    val nav = LocalGraph.current.navigator
+    LaunchedEffect(route) { nav.setMood(null) }
+    var sort by rememberSaveable { mutableStateOf(SortOrder.ADDED) }
+    var unwatched by rememberSaveable { mutableStateOf(false) }
+    var genreKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var genreName by rememberSaveable { mutableStateOf<String?>(null) }
+    var collections by rememberSaveable { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val query = LibraryQuery(sort, unwatched, genreKey)
 
-    val state by vm.state.collectAsState()
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
-        }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 140.dp),
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                items(state.items, key = { it.ratingKey }) { item ->
-                    MediaCard(
-                        item = item,
-                        modifier = Modifier.clickable { onMediaClick(item.ratingKey) },
-                    )
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            ScreenTitle(route.title)
+            Row(Modifier.padding(horizontal = LocalWindow.current.inset).padding(bottom = 16.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Choice("All", !unwatched && !collections, { unwatched = false; collections = false })
+                Choice("Unwatched", unwatched && !collections, { unwatched = true; collections = false })
+                Choice("Collections", collections, { collections = true })
+                if (!collections) {
+                    Spacer(Modifier.width(12.dp))
+                    SecondaryButton(sort.label, { sheet = "sort" }, icon = Icons.AutoMirrored.Rounded.Sort)
+                    SecondaryButton(genreName ?: "All genres", { sheet = "genre" }, icon = Icons.Rounded.FilterList)
                 }
             }
-
-            if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            if (collections) {
+                load("collections/${route.sectionId}") { collections(route.sectionId) }.Show { list ->
+                    if (list.isEmpty()) Notice("No collections in ${route.title}", null) else ItemGrid(list, nav::openItem)
+                }
+            } else {
+                key(query) { PagedGrid(route.sectionId, query, nav::openItem) }
             }
+        }
+        when (sheet) {
+            "sort" -> Sheet("Sort by", { sheet = null }) {
+                Column { SortOrder.entries.forEach { MenuRow(it.label, { sort = it; sheet = null }, selected = it == sort) } }
+            }
+            "genre" -> Sheet("Genre", { sheet = null }) {
+                load("genres/${route.sectionId}") { genres(route.sectionId) }.Show(Modifier.fillMaxWidth().height(200.dp)) { genres ->
+                    LazyColumn {
+                        item { MenuRow("All genres", { genreKey = null; genreName = null; sheet = null }, selected = genreKey == null) }
+                        items(genres, key = { it.key }) { g -> MenuRow(g.title, { genreKey = g.key; genreName = g.title; sheet = null }, selected = genreKey == g.key) }
+                    }
+                }
+            }
+        }
+    }
+}
 
-            state.error?.let { err ->
-                Text(
-                    err,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(16.dp),
-                )
+@Composable
+fun ItemGrid(items: List<PlexItem>, onOpen: (PlexItem) -> Unit) = LazyVerticalGrid(
+    Grid, contentPadding = GridPadding, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
+) { items(items.size) { PosterCard(items[it], { onOpen(items[it]) }) } }
+
+/**
+ * Lays out the full library at once and fetches only the pages in view, so the scroll position is
+ * honest and jumping to a letter costs one request, however large the library.
+ */
+@Composable
+private fun PagedGrid(sectionId: String, query: LibraryQuery, onOpen: (PlexItem) -> Unit) {
+    val api = LocalApi.current
+    val pages = remember { mutableStateMapOf<Int, List<PlexItem>>() }
+    var refreshed by remember { mutableIntStateOf(0) }
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val revision by api.revision.collectAsState()
+    LaunchedEffect(revision) { if (revision != refreshed) { refreshed = revision; pages.clear() } }
+
+    load("library/$sectionId/$query") { libraryPage(sectionId, query, 0) }.Show { first ->
+        if (first.total == 0) return@Show Notice(if (query.unwatchedOnly) "You've watched everything here" else "Nothing matches", null)
+        Row(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                Grid, Modifier.weight(1f), grid, GridPadding,
+                horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                items(first.total) { i ->
+                    val page = i / PlexApi.PAGE
+                    val item = (if (page == 0) first.items else pages[page])?.getOrNull(i % PlexApi.PAGE)
+                    if (item != null) PosterCard(item, { onOpen(item) }) else {
+                        if (page > 0) LaunchedEffect(page, pages[page] == null) { fetch(api, sectionId, query, page, pages) }
+                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Shape.Card).background(Tone.Veil))
+                    }
+                }
+            }
+            if (query.sort == SortOrder.TITLE && first.total > PlexApi.PAGE) {
+                (load("letters/$sectionId/$query") { letters(sectionId, query) } as? Loadable.Ready)?.value
+                    // Only trust the index when it describes exactly the list on show.
+                    ?.takeIf { l -> l.sumOf { it.size } == first.total }
+                    ?.let { letters -> LetterStrip(letters) { at -> scope.launch { grid.scrollToItem(at) } } }
+            }
+        }
+    }
+}
+
+private suspend fun fetch(api: PlexApi, sectionId: String, query: LibraryQuery, page: Int, into: SnapshotStateMap<Int, List<PlexItem>>) {
+    // Letting go of a fast scroll should not leave a request behind for every page it crossed.
+    kotlinx.coroutines.delay(120)
+    if (page in into) return
+    orNull { api.libraryPage(sectionId, query, page * PlexApi.PAGE) }?.let { into[page] = it.items }
+}
+
+@Composable
+private fun LetterStrip(letters: List<Directory>, onJump: (Int) -> Unit) {
+    val starts = remember(letters) { letters.runningFold(0) { at, l -> at + l.size } }
+    LazyColumn(Modifier.fillMaxHeight().width(64.dp).padding(end = 12.dp)) {
+        items(letters.size) { i ->
+            Pressable({ onJump(starts[i]) }, label = "Jump to ${letters[i].title}") { hot ->
+                Box(Modifier.fillMaxWidth().height(40.dp).clip(Shape.Pill).background(if (hot) Tone.VeilHover else Color.Transparent), Alignment.Center) {
+                    Text(letters[i].title, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaylistsScreen() {
+    val nav = LocalGraph.current.navigator
+    LaunchedEffect(Unit) { nav.setMood(null) }
+    Column(Modifier.fillMaxSize()) {
+        ScreenTitle("Playlists")
+        load("playlists") { playlists() }.Show { list ->
+            if (list.isEmpty()) Notice("No video playlists", "Playlists you make in any Plex app appear here.") else ItemGrid(list, nav::openItem)
+        }
+    }
+}
+
+@Composable
+fun CollectionScreen(list: PlexItem) {
+    val graph = LocalGraph.current
+    val api = LocalApi.current
+    LaunchedEffect(list) { graph.navigator.setMood(list.blurColors) }
+    load("list/${list.ratingKey}") { listItems(list) }.Show { items ->
+        val playable = items.filter { it.isPlayable }
+        fun start(order: List<PlexItem>) = graph.watch(api, order.first(), queue = order.drop(1))
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.padding(horizontal = LocalWindow.current.inset, vertical = if (LocalWindow.current.short) 10.dp else 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                BackButton()
+                Text(list.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (playable.isNotEmpty()) {
+                    PrimaryButton("Play all", { start(playable) }, icon = Icons.Rounded.PlayArrow)
+                    SecondaryButton("Shuffle", { start(playable.shuffled()) }, icon = Icons.Rounded.Shuffle)
+                }
+            }
+            if (items.isEmpty()) Notice("This list is empty", null) else ItemGrid(items, graph.navigator::openItem)
+        }
+    }
+}
+
+@Composable
+fun SearchScreen() {
+    val nav = LocalGraph.current.navigator
+    val api = LocalApi.current
+    LaunchedEffect(Unit) { nav.setMood(null) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Hub>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(text) {
+        val q = text.trim()
+        error = null
+        if (q.length < 2) { results = null; return@LaunchedEffect }
+        kotlinx.coroutines.delay(250)
+        try { results = api.search(q) } catch (e: PlexException) { error = e.message }
+    }
+    Column(Modifier.fillMaxSize()) {
+        TextEntry(text, { text = it }, "Search films, shows and episodes", Modifier.padding(horizontal = LocalWindow.current.inset).padding(top = 20.dp, bottom = 8.dp))
+        val found = results
+        when {
+            error != null -> Notice("Search didn't work", error)
+            found == null -> Notice("Results appear here as you type", null)
+            found.isEmpty() -> Notice("Nothing found for \"${text.trim()}\"", null)
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                items(found.size) { i -> ItemRow(found[i].title, found[i].metadata, nav::openItem, scenes = found[i].type == "episode") }
             }
         }
     }

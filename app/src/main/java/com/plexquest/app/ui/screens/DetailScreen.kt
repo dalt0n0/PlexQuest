@@ -1,188 +1,166 @@
 package com.plexquest.app.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.AsyncImage
-import com.plexquest.app.data.models.MediaItem
-import com.plexquest.app.ui.components.MediaCard
-import com.plexquest.app.ui.components.SectionHeader
-import com.plexquest.app.viewmodel.DetailViewModel
+import com.plexquest.app.data.*
+import com.plexquest.app.plex.*
+import com.plexquest.app.ui.*
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(
-    ratingKey: String,
-    onPlay: (ratingKey: String) -> Unit,
-    onChildClick: (ratingKey: String) -> Unit,
-    onBack: () -> Unit,
-    vm: DetailViewModel = hiltViewModel(),
-) {
-    LaunchedEffect(ratingKey) { vm.load(ratingKey) }
-    val state by vm.state.collectAsState()
-    val item = state.item
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(item?.title ?: "") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
+fun DetailScreen(route: Route.Detail) {
+    val graph = LocalGraph.current
+    load("item/${route.ratingKey}") { item(route.ratingKey) }.Show { item ->
+        LaunchedEffect(item.blurColors) { graph.navigator.setMood(item.blurColors) }
+        Box(Modifier.fillMaxSize()) {
+            if (item.type == "show") ShowPage(item, route.season) else TitlePage(item)
+            BackButton(Modifier.padding(if (LocalWindow.current.narrow) 14.dp else 28.dp))
         }
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            if (state.isLoading) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
-                return@Box
+    }
+}
+
+@Composable
+private fun TitlePage(item: PlexItem) {
+    val graph = LocalGraph.current
+    val api = LocalApi.current
+    var version by remember(item.ratingKey) { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    val trailer = item.extras?.metadata?.firstOrNull { it.subtype == "trailer" }
+    Page(
+        item,
+        extra = {
+            val media = item.media.firstOrNull { it.id == version } ?: item.media.firstOrNull()
+            if (media != null) Text(quality(media), color = Tone.Muted, style = MaterialTheme.typography.bodyMedium)
+            Summary(item)
+        },
+        actions = {
+            PrimaryButton(
+                if (item.progress > 0) "Resume, ${shortTime(item.remainingMs)} left" else "Play",
+                { graph.watch(api, item, mediaId = version) }, icon = Icons.Rounded.PlayArrow,
+            )
+            if (item.progress > 0) RoundButton(Icons.Rounded.Replay, "Play from the start", { graph.watch(api, item, fromStart = true, mediaId = version) })
+            WatchedButton(item)
+            if (trailer != null) SecondaryButton("Trailer", { graph.watch(api, trailer) })
+            if (item.media.size > 1) SecondaryButton("Versions", { choosing = true })
+            if (item.type == "episode" && item.grandparentRatingKey != null) {
+                SecondaryButton("All episodes", { graph.navigator.open(Route.Detail(item.grandparentRatingKey, item.parentRatingKey)) })
             }
-            state.error?.let { err ->
-                Text(err, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.Center).padding(16.dp))
-                return@Box
-            }
-            item ?: return@Box
+        },
+    ) {}
+    if (choosing) Sheet("Choose a version", { choosing = false }) {
+        Column { item.media.forEach { m -> MenuRow(quality(m), { version = m.id; choosing = false }, selected = (version ?: item.media.first().id) == m.id) } }
+    }
+}
 
-            LazyColumn(Modifier.fillMaxSize()) {
-                // Backdrop art
-                item {
-                    AsyncImage(
-                        model = item.art ?: item.thumb,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                    )
+private fun quality(m: Media) = listOfNotNull(
+    m.title, m.resolutionLabel, "HDR".takeIf { m.parts.firstOrNull()?.video?.isHdr == true }, m.videoCodec?.uppercase(),
+    m.audioCodec?.uppercase(), m.bitrate?.let { "%.0f Mbps".format(it / 1000f) },
+).joinToString("  ")
+
+@Composable
+private fun ShowPage(show: PlexItem, startSeason: String?) {
+    val graph = LocalGraph.current
+    val api = LocalApi.current
+    val next = show.onDeck?.metadata?.firstOrNull()
+    val seasons = (load("children/${show.ratingKey}") { children(show.ratingKey) } as? Loadable.Ready)?.value.orEmpty().filter { it.type == "season" }
+    var chosen by remember { mutableStateOf(startSeason) }
+    val season = seasons.firstOrNull { it.ratingKey == chosen } ?: seasons.firstOrNull { it.ratingKey == next?.parentRatingKey } ?: seasons.firstOrNull { (it.index ?: 0) > 0 } ?: seasons.firstOrNull()
+    Page(
+        show,
+        extra = { Summary(show) },
+        actions = {
+            if (next != null) PrimaryButton(
+                (if (next.progress > 0) "Resume " else "Play ") + (next.episodeCode ?: next.title), { graph.watch(api, next) }, icon = Icons.Rounded.PlayArrow,
+            )
+            WatchedButton(show)
+        },
+    ) {
+        if (season != null) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = LocalWindow.current.inset), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(seasons, key = { it.ratingKey }) { s -> Choice(s.title, s == season, { chosen = s.ratingKey }) }
                 }
-
-                // Poster + info row
-                item {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        AsyncImage(
-                            model = item.thumb,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.width(100.dp).height(150.dp).clip(RoundedCornerShape(8.dp)),
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title, style = MaterialTheme.typography.headlineMedium)
-                            item.year?.let { Text("$it", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            item.contentRating?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            item.audienceRating?.let {
-                                Text("★ %.1f".format(it), color = MaterialTheme.colorScheme.primary)
-                            }
-                            Spacer(Modifier.height(8.dp))
-
-                            // Play button — only for directly playable types
-                            if (item.type == "movie" || item.type == "episode") {
-                                Button(
-                                    onClick = { onPlay(item.ratingKey) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (item.progressPercent > 0f) "Resume" else "Play")
-                                }
-                            }
-                        }
-                    }
+                key(season.ratingKey) {
+                    load("children/${season.ratingKey}") { children(season.ratingKey) }.Show(Modifier.fillMaxWidth().height(260.dp)) { Episodes(it, next) }
                 }
-
-                // Summary
-                item.summary?.takeIf { it.isNotBlank() }?.let { summary ->
-                    item {
-                        Text(
-                            summary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                }
-
-                // Children (seasons or episodes)
-                if (state.children.isNotEmpty()) {
-                    val label = when (item.type) {
-                        "show" -> "Seasons"
-                        "season" -> "Episodes"
-                        else -> "More"
-                    }
-                    item { SectionHeader(label) }
-
-                    if (item.type == "show") {
-                        // Seasons as horizontal row of cards
-                        item {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                items(state.children, key = { it.ratingKey }) { child ->
-                                    MediaCard(
-                                        item = child,
-                                        modifier = Modifier.width(120.dp).clickable { onChildClick(child.ratingKey) },
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        // Episodes as vertical list
-                        items(state.children, key = { it.ratingKey }) { episode ->
-                            EpisodeItem(episode = episode, onClick = { onPlay(episode.ratingKey) })
-                        }
-                    }
-                }
-
-                item { Spacer(Modifier.height(32.dp)) }
             }
         }
     }
 }
 
 @Composable
-private fun EpisodeItem(episode: MediaItem, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = buildString {
-                    episode.index?.let { append("E$it · ") }
-                    append(episode.title)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = episode.summary?.takeIf { it.isNotBlank() }?.let { sum ->
-            { Text(sum, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        },
-        trailingContent = {
-            if (episode.progressPercent > 0f && !episode.isWatched) {
-                CircularProgressIndicator(
-                    progress = { episode.progressPercent },
-                    modifier = Modifier.size(24.dp),
-                    strokeWidth = 3.dp,
-                )
-            } else if (episode.isWatched) {
-                Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+private fun Episodes(episodes: List<PlexItem>, next: PlexItem?) {
+    val nav = LocalGraph.current.navigator
+    val at = episodes.indexOfFirst { it.ratingKey == next?.ratingKey }.coerceAtLeast(0)
+    LazyRow(
+        state = rememberLazyListState(at), contentPadding = PaddingValues(horizontal = LocalWindow.current.inset, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        items(episodes, key = { it.ratingKey }) { e -> SceneCard(e, { nav.openItem(e) }, Modifier.width(284.dp), listing = true) }
+    }
+}
+
+@Composable
+private fun ColumnScope.Summary(item: PlexItem) {
+    if (!item.summary.isNullOrBlank()) Text(item.summary, color = Tone.Cream, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun WatchedButton(item: PlexItem) {
+    val api = LocalApi.current
+    val scope = LocalGraph.current.scope
+    var watched by remember(item) { mutableStateOf(item.isWatched) }
+    RoundButton(Icons.Rounded.Check, if (watched) "Mark as unwatched" else "Mark as watched", {
+        val to = !watched
+        watched = to
+        scope.launch { if (orNull { api.setWatched(item.ratingKey, to) } == null) watched = !to }
+    }, active = watched)
+}
+
+@Composable
+private fun Page(
+    item: PlexItem, extra: @Composable ColumnScope.() -> Unit, actions: @Composable RowScope.() -> Unit, middle: LazyListScope.() -> Unit,
+) {
+    val nav = LocalGraph.current.navigator
+    val related = (load("related/${item.ratingKey}") { related(item.ratingKey) } as? Loadable.Ready)?.value.orEmpty()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item { Hero(item, null, tall = true, extra = extra, actions = actions) }
+        middle()
+        if (item.roles.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTitle(item.directors.firstOrNull()?.let { "Cast, directed by ${it.tag}" } ?: "Cast", Modifier.padding(horizontal = LocalWindow.current.inset))
+                LazyRow(contentPadding = PaddingValues(horizontal = LocalWindow.current.inset), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    items(item.roles.take(20)) { Person(it) }
+                }
             }
-        },
-        modifier = Modifier.clickable(onClick = onClick),
-    )
-    HorizontalDivider()
+        }
+        items(related.size) { i -> ItemRow(related[i].title, related[i].metadata, nav::openItem) }
+    }
+}
+
+@Composable
+private fun Person(role: Role) = Column(Modifier.width(116.dp), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+    Box(Modifier.size(100.dp).clip(Shape.Pill).background(Tone.Veil), Alignment.Center) {
+        Text(role.tag.split(' ').mapNotNull { it.firstOrNull() }.take(2).joinToString(""), color = Tone.Muted, style = MaterialTheme.typography.headlineMedium)
+        Artwork(role.thumb, 200, 200, Modifier.fillMaxSize().clip(Shape.Pill))
+    }
+    Text(role.tag, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2)
+    Text(role.role.orEmpty(), color = Tone.Muted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

@@ -1,37 +1,37 @@
 # PlexQuest
 
-**Open-source Plex client for Meta Quest — as a flat 2D panel, not a full VR experience.**
+**A Plex app for Meta Quest that stays out of the way: one resizable window you can watch beside everything else.**
 
-Watch your Plex library inside your headset without leaving your game or app. PlexQuest runs as a standard Android panel in the Quest universal menu — you can overlay it on anything, resize it, or focus on it as a flat cinema window.
+PlexQuest is a native 2D app, not a VR scene. Put it next to your browser, shrink it into a corner, or stretch it out for a film.
 
-> Sideload-ready APKs are published on every release. Quest App Lab submission is planned for v1.0.
+## What it does
 
----
+**Multitasking**
+- Every screen adapts from a large window down to about 400 x 240
+- Keeps playing when you click into another app, and can keep the sound going when the window is hidden
+- Its own volume, so you can turn the film down under a call or another app
+- Shrinks the film to a strip at the bottom while you browse for the next one
+- Appears in the system media controls; a paired keyboard works too (Space or K, J, L)
 
-## Features
+**Your library**
+- Sign in with a code at plex.tv/link, with Plex Home users and PINs
+- Films, shows, seasons, episodes, collections, playlists and search
+- Sort, filter by genre or unwatched, and jump by letter in large libraries
+- Continue watching, watched state, cast, trailers and related titles
 
-| Feature | Status |
-|---|---|
-| plex.tv sign-in + token login | ✅ v0.1 |
-| Auto-discover Plex servers (local + remote) | ✅ v0.1 |
-| Movies & TV library browser | ✅ v0.1 |
-| Recently Added + Continue Watching rows | ✅ v0.1 |
-| Search across all libraries | ✅ v0.1 |
-| ExoPlayer direct play | ✅ v0.1 |
-| Resume progress bar on posters | ✅ v0.1 |
-| Quest flat-window / panel mode | ✅ v0.1 |
-| TV shows → seasons → episodes | 🔜 v0.2 |
-| Subtitle & audio track selection | 🔜 v0.2 |
-| Quest controller button mappings | 🔜 v0.3 |
-| Picture-in-picture | 🔜 v0.3 |
-| Quest App Lab release | 🔜 v1.0 |
+**Playback**
+- Plays the original file when the headset can, converts only the sound when that is enough, and converts the picture last
+- Audio tracks, text and picture subtitles, chapters, thumbnails while scrubbing, speed and quality
+- Skip intro and credits, next episode, play all and shuffle, sleep timer
+
+Not included: music, photos, live TV, downloads. 3D files play as a flat picture showing both halves.
 
 ---
 
 ## Sideloading
 
 ### Requirements
-- Meta Quest 2, 3, or Pro
+- Meta Quest 2, 3, 3S, or Pro
 - Developer mode enabled on your headset (via the Meta Quest companion app)
 - ADB installed on your computer, **or** use [SideQuest](https://sidequestvr.com)
 
@@ -39,7 +39,7 @@ Watch your Plex library inside your headset without leaving your game or app. Pl
 
 ```bash
 # Enable USB debugging, then:
-adb install PlexQuest-v0.1-debug.apk
+adb install app-debug.apk
 ```
 
 ### Install via SideQuest
@@ -52,7 +52,7 @@ The app appears in **Unknown Sources** in your Quest library.
 
 ## Building from source
 
-**Requirements:** Android Studio Hedgehog (2023.1.1) or later, JDK 17
+**Requirements:** JDK 17 and the Android SDK (or a recent Android Studio)
 
 ```bash
 git clone https://github.com/dalt0n0/PlexQuest.git
@@ -69,41 +69,18 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## Architecture
-
-```
-PlexQuest (Android, Kotlin + Jetpack Compose)
-│
-├── UI layer         Compose screens + ViewModels (MVVM)
-├── Data layer       Retrofit → Plex HTTP API → Repository (Flow-based)
-└── Storage          DataStore — auth token, saved servers
-```
-
-- **No transcoding by default** — direct play only in v0.1; transcoder support coming in v0.2
-- **No background process** — the app only runs when the Quest panel is open
-- **Privacy-first** — credentials go directly to your Plex server or plex.tv; nothing is stored by this app beyond your token
-
-### Key files
+## How it is put together
 
 | Path | Purpose |
 |---|---|
-| [`NavHost.kt`](app/src/main/java/com/plexquest/app/ui/NavHost.kt) | Navigation graph |
-| [`PlexApi.kt`](app/src/main/java/com/plexquest/app/data/api/PlexApi.kt) | Plex server API |
-| [`PlexAuthApi.kt`](app/src/main/java/com/plexquest/app/data/api/PlexAuthApi.kt) | plex.tv auth + resource discovery |
-| [`PlexRepository.kt`](app/src/main/java/com/plexquest/app/data/repository/PlexRepository.kt) | Data access, Flow wrappers |
-| [`PlayerScreen.kt`](app/src/main/java/com/plexquest/app/ui/screens/PlayerScreen.kt) | Video player UI |
-| [`PlayerViewModel.kt`](app/src/main/java/com/plexquest/app/viewmodel/PlayerViewModel.kt) | ExoPlayer lifecycle |
+| [`MainActivity.kt`](app/src/main/java/com/plexquest/app/MainActivity.kt) | The window, and how the picture shares it with browsing |
+| [`PlexQuestApp.kt`](app/src/main/java/com/plexquest/app/PlexQuestApp.kt) | State that outlives the window |
+| [`plex/`](app/src/main/java/com/plexquest/app/plex) | Plex server and plex.tv client |
+| [`data/`](app/src/main/java/com/plexquest/app/data) | Sign-in flow and settings |
+| [`playback/`](app/src/main/java/com/plexquest/app/playback) | Choosing how to play a file, the player, the media session |
+| [`ui/`](app/src/main/java/com/plexquest/app/ui) | Compose interface |
 
----
-
-## Why a flat panel?
-
-Most Quest media apps force full-VR or theatre mode. PlexQuest intentionally runs as a **2D Android panel** in the Quest universal menu, which means:
-
-- You can watch while playing a game side-by-side
-- No need to exit your current VR experience
-- Works with Quest's built-in multitasking / window resizing
-- Lower GPU overhead than a full VR scene
+Your Plex token is stored in the app's private storage and sent only to plex.tv and your server. Servers on your network may use plain HTTP, so PlexQuest allows it.
 
 ---
 
@@ -120,4 +97,4 @@ PlexQuest is an independent, community-built project. It is not affiliated with,
 
 Plex® is a registered trademark of Plex Inc. This app uses the publicly documented Plex Media Server HTTP API.
 
-Licensed under the [Apache 2.0 License](LICENSE).
+Licensed under the [Apache 2.0 License](LICENSE). The bundled fonts, Bricolage Grotesque and Hanken Grotesk, are under the [SIL Open Font License](licenses).

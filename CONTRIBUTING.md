@@ -20,28 +20,15 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 ## Project structure
 
-```
-app/src/main/java/com/plexquest/app/
-├── data/
-│   ├── api/          — Retrofit interfaces (Plex API + plex.tv auth)
-│   ├── models/       — Data classes mirroring the Plex API schema
-│   ├── repository/   — Single source of truth, exposes Flows
-│   └── store/        — DataStore preferences (token, servers)
-├── di/               — Hilt modules
-├── ui/
-│   ├── components/   — Reusable Compose components
-│   ├── screens/      — One file per screen
-│   └── theme/        — Colors, typography, Material theme
-└── viewmodel/        — One ViewModel per screen
-```
+See the table in the [README](README.md#how-it-is-put-together).
 
 ## Contribution guidelines
 
-- Keep PRs focused — one feature or fix per PR
-- New screens need a ViewModel; avoid logic in Composables
-- No hardcoded strings — use `strings.xml`
-- Respect the Plex API rate limits; don't hammer on every recomposition
-- Test on device, not just the emulator (Quest behaviour differs)
+- Keep PRs focused: one feature or fix per PR
+- Every screen has to work in a small window. `ScreensTest` renders screens at several sizes into `app/build/outputs/roborazzi`; add yours and look at the pictures
+- Anything that must survive the window closing belongs in `AppGraph`, not in a composable
+- Run `./gradlew testDebugUnitTest lintDebug` before opening a PR
+- Test on a headset when you can
 
 ## Roadmap / good first issues
 
