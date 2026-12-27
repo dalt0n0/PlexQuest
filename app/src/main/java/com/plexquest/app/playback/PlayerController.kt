@@ -427,8 +427,8 @@ class PlayerController(
     }
 
     /**
-     * Plex lists streams in file order and so does ExoPlayer, so the nth audio stream is the nth
-     * audio track. Matching on language alone would confuse commentary with the main mix.
+     * Plex lists streams in file order, so the nth audio stream is the nth audio track of the file.
+     * Matching on language alone would confuse commentary with the main mix.
      */
     private fun applyTracks(tracks: Tracks) {
         val plan = _state.value.plan ?: return
@@ -436,11 +436,11 @@ class PlayerController(
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
         if (plan.delivery == Delivery.DIRECT) {
             val at = plan.part.audio.indexOfFirst { it.id == plan.audio?.id }
-            tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(at)?.let {
+            tracks.inFileOrder(C.TRACK_TYPE_AUDIO).getOrNull(at)?.let {
                 params.addOverride(TrackSelectionOverride(it.mediaTrackGroup, 0))
             }
         }
-        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val text = tracks.inFileOrder(C.TRACK_TYPE_TEXT)
         val wanted = plan.subtitle?.takeIf { !plan.burnSubtitle }?.let { s ->
             if (PlaybackPlanner.canSideload(s)) {
                 text.firstOrNull { it.getTrackFormat(0).id.orEmpty().endsWith(SIDECAR + s.id) }
@@ -453,6 +453,9 @@ class PlayerController(
         if (wanted != null) params.addOverride(TrackSelectionOverride(wanted.mediaTrackGroup, 0))
         val built = params.build()
         if (built != exo.trackSelectionParameters) exo.trackSelectionParameters = built
+        tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let {
+            Log.i(TAG, "sound track in use: ${it.getTrackFormat(0).sampleMimeType}")
+        }
     }
 
     // ── Surfaces ────────────────────────────────────────────────────────────
