@@ -85,8 +85,9 @@ class Prefs(private val context: Context, private val scope: CoroutineScope) {
 
     suspend fun saveAccount(token: String) { context.dataStore.edit { it[accountToken] = token } }
 
+    /** Forgets the server too: its saved token belongs to whoever was watching before. */
     suspend fun saveUser(token: String, name: String) {
-        context.dataStore.edit { it[userToken] = token; it[userName] = name }
+        context.dataStore.edit { it[userToken] = token; it[userName] = name; it.remove(serverJson) }
     }
 
     suspend fun saveServer(server: PlexServer?) {

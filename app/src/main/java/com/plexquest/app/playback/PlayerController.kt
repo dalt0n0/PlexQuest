@@ -239,13 +239,14 @@ class PlayerController(
     }
 
     /** Ends playback and tells the server where the viewer got to. */
-    fun stop() {
+    /** The returned job ends once the server has been told where the viewer got to. */
+    fun stop(): Job {
         val farewell = finishCurrent()
         val api = api
         _state.value = PlayerState(speed = _state.value.speed)
         _position.value = 0
         // Refresh the library only once the server knows the new position.
-        scope.launch { farewell?.join(); api?.forgetAll() }
+        return scope.launch { farewell?.join(); api?.forgetAll() }
     }
 
     private fun finishCurrent(): Job? {

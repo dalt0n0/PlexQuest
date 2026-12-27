@@ -26,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * State that must outlive the window: closing or hiding it does not have to end the film.
@@ -56,6 +57,17 @@ class AppGraph(context: Context) {
     fun watch(api: PlexApi, item: PlexItem, fromStart: Boolean = false, mediaId: String? = null, rest: List<PlexItem> = emptyList()) {
         hud.dock(false)
         player.play(api, item, fromStart, mediaId, rest)
+    }
+
+    /** Ends the film before [action] changes the viewer or server, as it belongs to the old one. */
+    fun leaveSession(action: () -> Unit) {
+        val stopped = player.stop()
+        scope.launch {
+            // Signing out drops the token, so give the last position a moment to reach the server.
+            withTimeoutOrNull(1_500) { stopped.join() }
+            navigator.reset()
+            action()
+        }
     }
 }
 

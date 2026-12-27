@@ -106,6 +106,11 @@ private fun PagedGrid(sectionId: String, query: LibraryQuery, onOpen: (PlexItem)
 
     load("library/$sectionId/$query") { libraryPage(sectionId, query, 0) }.Show { first ->
         if (first.total == 0) return@Show Notice(if (query.unwatchedOnly) "You've watched everything here" else "Nothing matches", null)
+        // One request per page, however many of its posters are in view.
+        val inView by remember(grid) { derivedStateOf { grid.layoutInfo.visibleItemsInfo.map { it.index / PlexApi.PAGE }.toSet() } }
+        inView.forEach { page ->
+            if (page > 0 && page !in pages) key(page, refreshed) { LaunchedEffect(Unit) { fetch(api, sectionId, query, page, pages) } }
+        }
         Row(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 Grid, Modifier.weight(1f), grid, GridPadding,
@@ -114,10 +119,7 @@ private fun PagedGrid(sectionId: String, query: LibraryQuery, onOpen: (PlexItem)
                 items(first.total) { i ->
                     val page = i / PlexApi.PAGE
                     val item = (if (page == 0) first.items else pages[page])?.getOrNull(i % PlexApi.PAGE)
-                    if (item != null) PosterCard(item, { onOpen(item) }) else {
-                        if (page > 0) LaunchedEffect(page, pages[page] == null) { fetch(api, sectionId, query, page, pages) }
-                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Shape.Card).background(Tone.Veil))
-                    }
+                    if (item != null) PosterCard(item, { onOpen(item) }) else Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Shape.Card).background(Tone.Veil))
                 }
             }
             if (query.sort == SortOrder.TITLE && first.total > PlexApi.PAGE) {
@@ -133,8 +135,10 @@ private fun PagedGrid(sectionId: String, query: LibraryQuery, onOpen: (PlexItem)
 private suspend fun fetch(api: PlexApi, sectionId: String, query: LibraryQuery, page: Int, into: SnapshotStateMap<Int, List<PlexItem>>) {
     // Letting go of a fast scroll should not leave a request behind for every page it crossed.
     kotlinx.coroutines.delay(120)
-    if (page in into) return
-    orNull { api.libraryPage(sectionId, query, page * PlexApi.PAGE) }?.let { into[page] = it.items }
+    while (page !in into) {
+        orNull { api.libraryPage(sectionId, query, page * PlexApi.PAGE) }?.let { into[page] = it.items }
+            ?: kotlinx.coroutines.delay(5_000)
+    }
 }
 
 @Composable

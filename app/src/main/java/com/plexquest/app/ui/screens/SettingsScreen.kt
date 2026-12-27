@@ -61,10 +61,9 @@ fun SettingsScreen(session: Session.Ready) {
                 ConnectionKind.RELAY -> ", through Plex Relay (limited to 2 Mbps)"
             })
             Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                fun leave(action: () -> Unit) { graph.navigator.reset(); action() }
-                SecondaryButton("Change viewer", { leave(graph.session::switchUser) })
-                SecondaryButton("Change server", { leave(graph.session::switchServer) })
-                SecondaryButton("Sign out", { leave(graph.session::signOut) })
+                SecondaryButton("Change viewer", { graph.leaveSession(graph.session::switchUser) })
+                SecondaryButton("Change server", { graph.leaveSession(graph.session::switchServer) })
+                SecondaryButton("Sign out", { graph.leaveSession(graph.session::signOut) })
             }
         }
         Text("PlexQuest ${BuildConfig.VERSION_NAME}. Not made by or connected with Plex.", color = Tone.Muted, style = MaterialTheme.typography.labelMedium)
