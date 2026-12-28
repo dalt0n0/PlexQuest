@@ -1,26 +1,28 @@
-# Android build
-*.iml
+# Gradle / Android
 .gradle/
-/local.properties
-/.idea/
-.DS_Store
-/build/
+.kotlin/
+build/
 /captures/
 .externalNativeBuild/
 .cxx/
+local.properties
 *.apk
 *.aab
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Python tools
+__pycache__/
+
+# Secrets
 *.keystore
-!debug.keystore
-release/
-
-# Kotlin
-*.class
-
-# Logs
-*.log
-
-# Secrets — never commit
-google-services.json
-local.properties
+*.jks
 keystore.properties
+google-services.json
+
+# Built by scripts/build-audio-decoders.sh
+/app/libs/
+/app/src/main/assets/licenses/
